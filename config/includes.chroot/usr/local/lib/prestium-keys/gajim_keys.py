@@ -153,12 +153,15 @@ def gpg(home, *args, data=None, check=True, timeout=600):
 
 
 def _gpg_reason(err):
-    lines = [l.strip() for l in err.splitlines() if l.strip() and "WARNING: unsafe permissions" not in l]
+    lines = [l.strip() for l in err.splitlines() if l.strip() and "WARNING: unsafe permissions" not in l
+             and not l.startswith("[GNUPG:]")]
     for l in lines:
         if "Operation cancelled" in l or "canceled" in l.lower():
             return "Cancelled at the passphrase prompt."
         if "Bad passphrase" in l:
             return "Wrong passphrase."
+        if "Bad session key" in l:
+            return "Wrong passphrase (or the file is damaged)."
     return lines[-1].replace("gpg: ", "") if lines else ""
 
 
@@ -420,6 +423,7 @@ def report(jid, home=None, now=None):
         lines.append("  created %s, expires %s" % (_date(k.created), _date(k.expires) if k.expires else "never"))
         for u in k.uids:
             lines.append("  user ID %s%s" % (u.text, " (revoked)" if u.revoked else ""))
+    lines.append("OMEMO: %s" % omemo_status(jid)[1])
     ok = True
     for r, t, d in checks(jid, home, now):
         ok = ok and r != "fail"
@@ -822,3 +826,286 @@ def contact_checks(jid, home=None):
                         "contact are no longer published by them. They need to set up OpenPGP in their client again; "
                         "Gajim then receives the new key."))
     return res
+
+
+# ------------------------------------------------------------------------------------------- OMEMO
+# PRE-11. Gajim 2.1 (Debian 13) has OMEMO built in (no plugin) and keeps all of it for an account in one
+# sqlite file, ~/.local/share/gajim/omemo_<bare JID>.db (gajim/common/modules/omemo.py: MY_DATA /
+# f'omemo_{own_jid}.db'; schema in gajim/common/storage/omemo.py, user_version 12): the table "secret"
+# (this device's ID and its identity key pair, i.e. the fingerprint contacts trust), "prekeys" and
+# "signed_prekeys" (what the server's bundle offers), "sessions" (the Double Ratchet state with each
+# contact device) and "identities" (contacts' identity keys and the trust given to each). Without
+# persistence the file is gone at shutdown, and the next boot makes a new device ID and key, which every
+# contact then has to trust again.
+#
+# A backup is that file, whole, inside the same protection as an unprotected OpenPGP key backup: gpg
+# --symmetric with AES-256, the passphrase asked by GnuPG's own prompt (pinentry), never by this code.
+# The plaintext is a header line, one line of JSON (account, device ID, fingerprint, date) and the
+# sqlite file. A restore checks that gpg really decrypted something (DECRYPTION_OKAY), that the file is
+# for the chosen account, and that it is an intact Gajim OMEMO database of the version Gajim 2.1 uses
+# (sqlite integrity_check, the expected tables and columns, no triggers or views, one identity of the
+# right shape); only then, with Gajim not running, the current file is kept as
+# omemo_<JID>.db.before-import-<UTC time> and the restored one is put in its place, mode 600.
+OMEMO_SUFFIX = ".gajim-omemo.asc"
+OMEMO_DB_VERSION = 12
+OMEMO_MAGIC = b"PRESTIUM-GAJIM-OMEMO-BACKUP 1\n"
+OMEMO_MAX = 64 * 1024 * 1024
+OMEMO_TABLES = {
+    "secret": {"device_id", "public_key", "private_key"},
+    "identities": {"_id", "recipient_id", "registration_id", "public_key", "timestamp", "trust", "shown"},
+    "prekeys": {"_id", "prekey_id", "sent_to_server", "record"},
+    "signed_prekeys": {"_id", "prekey_id", "timestamp", "record"},
+    "sessions": {"_id", "recipient_id", "device_id", "record", "timestamp", "active"},
+}
+OMEMO_TRUST = {0: "Untrusted", 1: "Verified", 2: "Undecided", 3: "Blind Trust"}  # omemo_dr OMEMOTrust
+OMEMO_NOTE = ("OMEMO keeps one device ID and identity key per account in Gajim's omemo_<address>.db. "
+              "Without persistence it is lost at shutdown and Gajim makes a new device, which every "
+              "contact has to trust again. Back it up after quitting Gajim, and restore it on the next "
+              "boot before Gajim connects the account.")
+
+
+def omemo_db(jid):
+    if not valid_jid(jid):
+        raise KeyError_("%r is not an XMPP address of the form name@server" % jid)
+    return os.path.join(DATA, "omemo_%s.db" % jid.lower())
+
+
+def omemo_fmt_fpr(fpr):
+    return " ".join(fpr[i:i + 8] for i in range(0, len(fpr), 8)).upper()
+
+
+class OmemoInfo:
+    def __init__(self, device_id, fingerprint, sessions, contacts, trust, prekeys):
+        self.device_id, self.fingerprint, self.sessions = device_id, fingerprint, sessions
+        self.contacts, self.trust, self.prekeys = contacts, trust, prekeys
+
+    def summary(self):
+        t = ", ".join("%d %s" % (n, OMEMO_TRUST.get(k, "trust %r" % (k,))) for k, n in sorted(self.trust.items()))
+        return ("device ID %d, fingerprint %s; %d session%s, %d contact key%s%s, %d prekeys" % (
+            self.device_id, omemo_fmt_fpr(self.fingerprint), self.sessions, "" if self.sessions == 1 else "s",
+            self.contacts, "" if self.contacts == 1 else "s", (" (%s)" % t) if t else "", self.prekeys))
+
+
+def omemo_inspect(data):
+    """OmemoInfo for the bytes of an omemo_*.db, or KeyError_ saying why it is not one Gajim 2.1 can use.
+    Everything happens on an in-memory copy (sqlite never opens a file)."""
+    if not data or len(data) > OMEMO_MAX or not data.startswith(b"SQLite format 3\x00"):
+        raise KeyError_("not a Gajim OMEMO database (not an sqlite file)")
+    con = sqlite3.connect(":memory:")
+    try:
+        try:
+            con.deserialize(data)
+            ok = con.execute("PRAGMA integrity_check").fetchall()
+            if ok != [("ok",)]:
+                raise KeyError_("the OMEMO database is damaged (%s)" % "; ".join(str(r[0]) for r in ok[:3]))
+            ver = con.execute("PRAGMA user_version").fetchone()[0]
+            if ver != OMEMO_DB_VERSION:
+                raise KeyError_("the OMEMO database has version %d; Gajim 2.1 uses %d" % (ver, OMEMO_DB_VERSION))
+            objs = con.execute("SELECT type, name FROM sqlite_master").fetchall()
+            bad = [n for t, n in objs if t not in ("table", "index")]
+            if bad:
+                raise KeyError_("the OMEMO database has triggers or views (%s); Gajim makes none" % ", ".join(bad))
+            names = {n for t, n in objs if t == "table"}
+            for tab, cols in OMEMO_TABLES.items():
+                if tab not in names:
+                    raise KeyError_("not a Gajim OMEMO database (no table %s)" % tab)
+                have = {r[1] for r in con.execute("PRAGMA table_info(%s)" % tab)}
+                if not cols <= have:
+                    raise KeyError_("not a Gajim OMEMO database (table %s lacks %s)" % (tab, ", ".join(sorted(cols - have))))
+            sec = con.execute("SELECT device_id, public_key, private_key FROM secret").fetchall()
+            if len(sec) != 1:
+                raise KeyError_("the OMEMO database holds %d identities, not one" % len(sec))
+            dev, pub, priv = sec[0]
+            if not (isinstance(dev, int) and 0 < dev < 2 ** 31 and isinstance(pub, bytes) and len(pub) == 33
+                    and pub[:1] == b"\x05" and isinstance(priv, bytes) and len(priv) == 32):
+                raise KeyError_("the OMEMO database's identity is not a device ID with a Curve25519 key pair")
+            sessions = con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+            contacts = con.execute("SELECT COUNT(*) FROM identities").fetchone()[0]
+            trust = dict(con.execute("SELECT trust, COUNT(*) FROM identities GROUP BY trust").fetchall())
+            prekeys = con.execute("SELECT COUNT(*) FROM prekeys").fetchone()[0]
+        except sqlite3.Error as e:
+            raise KeyError_("not a Gajim OMEMO database (%s)" % e)
+        except AttributeError:
+            raise KeyError_("this Python's sqlite can't read a database from memory")
+    finally:
+        con.close()
+    return OmemoInfo(dev, pub[1:].hex(), sessions, contacts, trust, prekeys)
+
+
+def _omemo_leftovers(path):
+    """sqlite files next to the database that would mean Gajim did not close it (WAL or a hot journal)."""
+    out = []
+    for s in ("-wal", "-journal"):
+        try:
+            if os.path.getsize(path + s) > 0:
+                out.append(os.path.basename(path + s))
+        except OSError:
+            pass
+    return out
+
+
+def omemo_status(jid):
+    """(OmemoInfo or None, text) for the account's current OMEMO database (read into memory; works while
+    Gajim runs, but then shows the state of Gajim's last write)."""
+    path = omemo_db(jid)
+    try:
+        with open(path, "rb") as f:
+            data = f.read(OMEMO_MAX + 1)
+    except FileNotFoundError:
+        return None, ("No OMEMO data for %s yet: Gajim makes it when the account first connects (or restore "
+                      "a backup before that)." % jid)
+    except OSError as e:
+        return None, "Gajim's OMEMO database can't be read: %s" % (e.strerror or e)
+    try:
+        info = omemo_inspect(data)
+    except KeyError_ as e:
+        return None, "%s: %s" % (os.path.basename(path), e)
+    return info, info.summary()
+
+
+def _symmetric(args, data):
+    """gpg --symmetric or --decrypt in a private, temporary home (no keys are needed); (stdout, status)."""
+    tmp = tempfile.mkdtemp(prefix="prestium-keys-", dir="/tmp")
+    try:
+        out, err = gpg(tmp, "--status-fd", "2", *args, data=data, timeout=900)
+        return out, err
+    finally:
+        kill_agent(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _write_new(dest, data):
+    try:
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise KeyError_("%s already exists" % dest)
+    except OSError as e:
+        raise KeyError_("can't write %s: %s" % (dest, e.strerror))
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def omemo_backup(jid, dest, gajim_is_running=None, now=None):
+    """Write the account's OMEMO database, encrypted with a passphrase GnuPG asks for (AES-256), to dest,
+    a new file named *.gajim-omemo.asc. Only while Gajim is not running (it keeps the session state in
+    memory and writes it as messages come and go). Returns the OmemoInfo written."""
+    if not dest.endswith(OMEMO_SUFFIX):
+        raise KeyError_("the backup file name must end in %s" % OMEMO_SUFFIX)
+    if gajim_is_running is None:
+        gajim_is_running = gajim_running()
+    if gajim_is_running:
+        raise KeyError_("Gajim is running. Quit Gajim first (Ctrl+Q): it changes the OMEMO sessions with every "
+                        "message, so a backup taken now would be out of date at once.")
+    path = omemo_db(jid)
+    left = _omemo_leftovers(path)
+    if left:
+        raise KeyError_("Gajim did not close its OMEMO database cleanly (%s). Start Gajim, then quit it, and "
+                        "back up again." % ", ".join(left))
+    try:
+        with open(path, "rb") as f:
+            data = f.read(OMEMO_MAX + 1)
+    except FileNotFoundError:
+        raise KeyError_("no OMEMO data for %s yet (%s)" % (jid, path))
+    except OSError as e:
+        raise KeyError_("Gajim's OMEMO database can't be read: %s" % (e.strerror or e))
+    info = omemo_inspect(data)
+    meta = {"account": jid.lower(), "device_id": info.device_id, "fingerprint": info.fingerprint,
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now or time.time())),
+            "gajim_db_version": OMEMO_DB_VERSION}
+    plain = OMEMO_MAGIC + json.dumps(meta, sort_keys=True).encode() + b"\n" + data
+    out, _ = _symmetric(["--armor", "--symmetric", "--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512",
+                         "--s2k-count", "65011712", "--output", "-"], plain)
+    if b"-----BEGIN PGP MESSAGE-----" not in out:
+        raise KeyError_("GnuPG wrote no encrypted backup")
+    _write_new(dest, out)
+    return info
+
+
+class OmemoBackup:
+    def __init__(self, meta, info, data):
+        self.meta, self.info, self.data = meta, info, data
+
+    @property
+    def account(self):
+        return str(self.meta.get("account", ""))
+
+
+def omemo_read_backup(path):
+    """Decrypt and check a *.gajim-omemo.asc backup (GnuPG asks for its passphrase): an OmemoBackup.
+    Nothing is written."""
+    try:
+        with open(path, "rb") as f:
+            enc = f.read(2 * OMEMO_MAX)
+    except OSError as e:
+        raise KeyError_("can't read %s: %s" % (path, e.strerror or e))
+    if b"-----BEGIN PGP MESSAGE-----" not in enc:
+        raise KeyError_("%s is not an OMEMO backup made here (no encrypted message in it)" % os.path.basename(path))
+    plain, status = _symmetric(["--decrypt"], enc)
+    if "[GNUPG:] DECRYPTION_OKAY" not in status:
+        raise KeyError_("%s was not decrypted (it is not an encrypted backup)" % os.path.basename(path))
+    if not plain.startswith(OMEMO_MAGIC):
+        raise KeyError_("%s is not an OMEMO backup made here" % os.path.basename(path))
+    rest = plain[len(OMEMO_MAGIC):]
+    nl = rest.find(b"\n")
+    try:
+        meta = json.loads(rest[:nl].decode())
+        if not isinstance(meta, dict):
+            raise ValueError
+    except (ValueError, UnicodeDecodeError):
+        raise KeyError_("the backup's header is damaged")
+    data = rest[nl + 1:]
+    info = omemo_inspect(data)
+    if meta.get("device_id") != info.device_id or meta.get("fingerprint") != info.fingerprint:
+        raise KeyError_("the backup's header does not match the database in it")
+    if not valid_jid(str(meta.get("account", ""))):
+        raise KeyError_("the backup names no valid account")
+    return OmemoBackup(meta, info, data)
+
+
+def omemo_restore(jid, bk, gajim_is_running=None, now=None):
+    """Put a checked OmemoBackup in place as the account's OMEMO database, mode 600. Only for the account
+    it was made for and only while Gajim is not running. The current database (and an unfinished
+    -wal/-journal, which would otherwise be applied to the restored file) is kept as
+    omemo_<JID>.db.before-import-<UTC time>. Returns (OmemoInfo, path of the kept copy or None)."""
+    if gajim_is_running is None:
+        gajim_is_running = gajim_running()
+    if gajim_is_running:
+        raise KeyError_("Gajim is running. Quit Gajim first (Ctrl+Q), then restore: Gajim keeps the OMEMO "
+                        "state in memory and would write its own over the restored one.")
+    if bk.account.lower() != jid.lower():
+        raise KeyError_("this backup is for %s, not %s" % (bk.account, jid))
+    info = omemo_inspect(bk.data)            # again, on exactly the bytes that are written
+    path = omemo_db(jid)
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    kept = None
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now or time.time()))
+    if os.path.lexists(path):
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise KeyError_("%s is not a plain file; nothing was changed" % path)
+        kept = "%s.before-import-%s" % (path, stamp)
+        if os.path.lexists(kept):
+            raise KeyError_("%s already exists; nothing was changed" % kept)
+        os.rename(path, kept)
+    for s in ("-wal", "-shm", "-journal"):
+        if os.path.lexists(path + s):
+            os.rename(path + s, "%s.before-import-%s%s" % (path, stamp, s))
+    tmp = path + ".prestium-import"
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    _write_new(tmp, bk.data)
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+    try:
+        dfd = os.open(DATA, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+    with open(path, "rb") as f:
+        if omemo_inspect(f.read(OMEMO_MAX + 1)).fingerprint != info.fingerprint:
+            raise KeyError_("the restored file does not read back the same")
+    return info, kept

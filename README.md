@@ -127,6 +127,21 @@ features.
   itself, press the shield button next to the message box, click the key's icon and pick
   *Verified*. User ID buttons read **Revoke user ID…** (the key keeps working). The `xmpp:` user ID
   Gajim needs has none. **Delete key…** removes the whole key.
+  **OMEMO device:** Gajim keeps each account's OMEMO device ID, identity key, prekeys, sessions and
+  contacts' trust in `~/.local/share/gajim/omemo_<address>.db`; on a live boot without persistence it
+  is gone at shutdown, Gajim makes a new device and every contact sees a new fingerprint. With Gajim
+  closed, **Back up OMEMO…** writes the whole database into a new `*.gajim-omemo.asc` file
+  (`~/Documents` or a USB stick) encrypted by GnuPG with AES-256 and a passphrase you choose (pinentry
+  asks); the file holds the private identity key, so the passphrase is its only protection.
+  **Restore OMEMO…** decrypts it, checks that it is for this account and is a whole Gajim OMEMO database
+  (SQLite integrity check, Gajim's schema version and tables, one valid identity) before writing anything,
+  keeps the current database as `omemo_<address>.db.before-import-<time>`, and installs the copy with mode
+  600. Restore on the next boot before Gajim connects the account, and back up again after each session.
+  Contacts then see the same device and fingerprint and need not trust it again. Never use one backup
+  on two computers at the same time (the sessions break), and a restored older backup may fail to decrypt
+  messages until the sessions renew. If Gajim already connected with a new device, remove it with
+  *Clear Devices* in Gajim's OMEMO trust settings. Command line:
+  `prestium-gajim-keys --omemo-backup name@server FILE` and `--omemo-restore name@server FILE`.
 - **Prestium Translate** (*Accessories* menu): offline English↔Russian translation and a rewriter that
   hides how you write. Nothing leaves the computer: the engine is Bergamot (the one in Firefox
   Translations) with Mozilla's English→Russian and Russian→English models on the image, run in

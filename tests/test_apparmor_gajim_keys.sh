@@ -113,6 +113,21 @@ allow $M $K/contacts.db-journal rw
 deny $C $K/contacts.db-journal w
 deny $M $H/.local/share/gajim/logs.db r
 deny $M $H/.local/share/gajim/cache.db r
+# PRE-11: the account's OMEMO database (strace of status, backup and restore): the app only
+deny $M $H/.local/share/gajim/logs.db w
+deny $M $H/.local/share/gajim/logs.db-journal w
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db-wal rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db-shm rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db-journal rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db.prestium-import rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db.before-import-20261130-173507 rw
+allow $M $H/.local/share/gajim/omemo_alice@example.org.db.before-import-20261130-173507-shm rw
+deny $M $H/.local/share/gajim/omemo_alice@example.org.db k
+deny $M $H/.local/share/gajim/notes.txt w
+deny $M $H/.local/share/gajim/plugins/x.py w
+deny $C $H/.local/share/gajim/omemo_alice@example.org.db r
+deny $C $H/.local/share/gajim/omemo_alice@example.org.db.prestium-import w
 # Kleopatra's keyring: read the public keyring and secret key files, nothing else, never write
 allow $M $G/ r
 allow $M $G/pubring.kbx r
@@ -135,6 +150,11 @@ allow $M $T/public-keys.d/pubring.db w
 allow $M $H/Documents/alice@example.org.gajim-key.asc w
 allow $M $H/Documents/keys/alice@example.org.gajim-key.asc w
 allow $M "/media/user/USB STICK/alice@example.org.gajim-key.asc" w
+allow $M $H/Documents/alice@example.org.gajim-omemo.asc w
+allow $M "/media/user/USB STICK/alice@example.org.gajim-omemo.asc" w
+allow $M $H/Downloads/alice@example.org.gajim-omemo.asc r
+deny $M $H/Downloads/alice@example.org.gajim-omemo.asc w
+deny $M $H/alice@example.org.gajim-omemo.asc w
 deny $M $H/Documents/notes.txt w
 deny $M $H/Downloads/alice@example.org.gajim-key.asc w
 deny $M $H/.bashrc w
@@ -195,6 +215,7 @@ deny $C $G/gnupg_spawn_agent_sentinel.lock w
 deny $C $H/.config/gajim/settings.sqlite r
 deny $C $H/.local/share/gajim/logs.db r
 deny $C $H/Documents/alice@example.org.gajim-key.asc w
+deny $C $H/Documents/alice@example.org.gajim-omemo.asc w
 deny $C $H/Downloads/x r
 deny $C /media/user/USB/x r
 EOT
