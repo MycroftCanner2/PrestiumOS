@@ -253,6 +253,30 @@ it differs from `main`, is in the section above.
   line, and Gajim's own plugin backend accepting the keys) and `tests/test_apparmor_gajim_keys.sh`
   (paths from an strace of every flow, against the compiled profile). Not yet tested on a booted ISO.
 
+- **OMEMO device backup in Gajim OpenPGP Keys.** Gajim 2.1 keeps an account's OMEMO device ID,
+  identity key pair, prekeys, sessions and contacts' trust in `~/.local/share/gajim/omemo_<address>.db`.
+  On a live boot it was lost at every shutdown, so Gajim made a new device and contacts had to trust a
+  new fingerprint each time; there was no way to export or import it. The window has an *OMEMO device*
+  section (device ID, fingerprint, sessions, contacts' keys and their trust) with **Back up OMEMO…** and **Restore
+  OMEMO…**, also `--omemo-backup ADDRESS FILE` and `--omemo-restore ADDRESS FILE`. Both need Gajim
+  closed. The backup is the whole database with a header (account, device ID, fingerprint, schema
+  version) in a new `*.gajim-omemo.asc` file, encrypted with `gpg --symmetric` (AES-256, SHA-512 S2K,
+  65011712 iterations, as the key backups) and a passphrase pinentry asks for; it is refused while Gajim
+  is running or the database has an uncommitted journal or WAL. A restore first decrypts (GnuPG must
+  report `DECRYPTION_OKAY`; an unencrypted or foreign file is refused) and checks the account and the
+  database in memory (SQLite `integrity_check`, Gajim's `user_version` 12, the five tables and their
+  columns, no triggers or views, exactly one identity with a valid device ID and key sizes); only then
+  is the current database (and any `-wal`, `-shm`, `-journal`) renamed to
+  `omemo_<address>.db.before-import-<UTC time>` and the backup written to a temporary file, synced and
+  moved into place with mode 600. The profile now allows the app (not its gpg) to read and write
+  `omemo_*.db` and those files, still no other Gajim database, and to write new `*.gajim-omemo.asc` files
+  in `~/Documents` or under `/media`. A wrong passphrase now says so instead of GnuPG's "Bad session
+  key". Caveats: one device must not run on two computers at once, and a restored older backup may
+  not decrypt some messages until the sessions renew. Tested by `tests/test_gajim_omemo.py` (databases
+  made by Gajim's own OMEMO storage and session manager; a round trip read back by Gajim's storage keeps
+  the device ID, fingerprint and a contact's Verified trust; every refusal leaves the database
+  unchanged) and new lines in `tests/test_apparmor_gajim_keys.sh`. Not yet tested on a booted ISO.
+
 - **Prestium Translate** (`/usr/local/bin/prestium-translate`, *Accessories* menu after QR
   Generator, also listed under Office), offline English↔Russian translation and a style rewriter in one
   GTK 3 window in the style of Gajim OpenPGP Keys. The engine is bergamot-translator (Firefox

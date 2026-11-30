@@ -5,8 +5,12 @@
 # the way Gajim does, import one from Kleopatra (~/.gnupg, only read), add, revoke or promote user IDs,
 # mark the key as your own, delete one, back it up to a file and restore that file. It also lists the
 # contacts' keys Gajim has received, with Gajim's trust in each, and can mark one Verified (PRE-7).
+# PRE-11: it also backs up and restores the account's OMEMO device (Gajim's omemo_<JID>.db: device ID,
+# identity key, sessions, contacts' trust) as a passphrase-encrypted *.gajim-omemo.asc file.
 #   prestium-gajim-keys                 the window
 #   prestium-gajim-keys --check [JID]   the same checks as text (every account without JID); exit 1 on a failure
+#   prestium-gajim-keys --omemo-backup JID FILE.gajim-omemo.asc    back up the OMEMO device (Gajim closed)
+#   prestium-gajim-keys --omemo-restore JID FILE.gajim-omemo.asc   restore it (Gajim closed)
 # It runs the system gpg (/usr/local/lib/prestium-keys/gajim_keys.py), has no network access and never
 # sees a passphrase: GnuPG asks in its own prompt. Confined by AppArmor (usr.local.bin.prestium-gajim-keys).
 import os, sys, threading
@@ -45,10 +49,38 @@ def cli(argv):
     return 0 if ok else 1
 
 
+def omemo_cli(argv):
+    """--omemo-backup / --omemo-restore JID FILE; GnuPG asks for the passphrase in its own prompt."""
+    if len(argv) != 3 or not gk.valid_jid(argv[1]):
+        print("usage: prestium-gajim-keys %s name@server FILE%s" % (argv[0], gk.OMEMO_SUFFIX))
+        return 2
+    op, jid, path = argv
+    try:
+        if op == "--omemo-backup":
+            info = gk.omemo_backup(jid, path)
+            print("OMEMO backup written to %s\n%s\nKeep its passphrase: the backup can't be restored without it."
+                  % (path, info.summary()))
+        else:
+            bk = gk.omemo_read_backup(path)
+            info, kept = gk.omemo_restore(jid, bk)
+            print("OMEMO restored for %s (backup of %s)\n%s%s" % (jid, bk.meta.get("created", "?"), info.summary(),
+                  ("\nThe previous database is kept as %s" % kept) if kept else ""))
+    except gk.KeyError_ as e:
+        print("Not done: %s" % e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("Not done: %s" % (e.strerror or e), file=sys.stderr)
+        return 1
+    return 0
+
+
 if len(sys.argv) > 1 and sys.argv[1] in ("--check", "-c"):
     sys.exit(cli(sys.argv[1:]))
+if len(sys.argv) > 1 and sys.argv[1] in ("--omemo-backup", "--omemo-restore"):
+    sys.exit(omemo_cli(sys.argv[1:]))
 if len(sys.argv) > 1 and sys.argv[1] in ("--help", "-h"):
-    print("usage: prestium-gajim-keys [--check [name@server]]")
+    print("usage: prestium-gajim-keys [--check [name@server]]\n"
+          "       prestium-gajim-keys --omemo-backup|--omemo-restore name@server FILE%s" % gk.OMEMO_SUFFIX)
     sys.exit(0)
 
 # Prestium's GTK 3 style from the root-owned directory, as the Browser Updater (the user's ~/.config is not read)
@@ -133,6 +165,12 @@ class Window(Gtk.ApplicationWindow):
         scroll.add(body)
         self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         body.pack_start(self.cards, False, False, 0)
+        of = Gtk.Frame(label=" OMEMO device ")
+        of.get_style_context().add_class("prestium-section")
+        self.omemo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.omemo.set_border_width(8)
+        of.add(self.omemo)
+        body.pack_start(of, False, False, 0)
         kf = Gtk.Frame(label=" Contacts' keys ")
         kf.get_style_context().add_class("prestium-section")
         self.contacts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -197,7 +235,8 @@ class Window(Gtk.ApplicationWindow):
 
     def set_busy(self, busy, text=""):
         self.busy = busy
-        for b in (self.gen_btn, self.kleo_btn, self.file_btn, self.check_btn, self.refresh_btn, self.account, self.cards):
+        for b in (self.gen_btn, self.kleo_btn, self.file_btn, self.check_btn, self.refresh_btn, self.account, self.cards,
+                  self.omemo):
             b.set_sensitive(not busy)
         self.work_label.set_text(text)
         self.work.set_visible(busy)
@@ -207,7 +246,8 @@ class Window(Gtk.ApplicationWindow):
         if self.busy:
             return
         self.gajim_bar.set_visible(gk.gajim_running())
-        for c in self.cards.get_children() + self.contacts.get_children() + self.results.get_children():
+        for c in (self.cards.get_children() + self.omemo.get_children() + self.contacts.get_children()
+                  + self.results.get_children()):
             c.destroy()
         jid = self.jid()
         has = jid is not None
@@ -228,6 +268,7 @@ class Window(Gtk.ApplicationWindow):
         self.status.set_markup("<b>%s: %s</b>" % (esc(jid), esc(st)))
         for k in keys:
             self.cards.pack_start(self.card(jid, home, k), False, False, 0)
+        self.fill_omemo(jid)
         self.fill_contacts(jid, home)
         for r, t, d in gk.checks(jid, home):
             row = Gtk.Box(spacing=8)
@@ -290,6 +331,125 @@ class Window(Gtk.ApplicationWindow):
         bb.pack_end(dl, False, False, 0)
         b.pack_start(bb, False, False, 0)
         return f
+
+    def fill_omemo(self, jid):
+        o = self.omemo
+        o.pack_start(wrap_label(gk.OMEMO_NOTE), False, False, 0)
+        info, text = gk.omemo_status(jid)
+        if info:
+            o.pack_start(wrap_label("<b>Device ID</b> %d" % info.device_id, markup=True, selectable=True), False, False, 0)
+            o.pack_start(wrap_label("<b>Fingerprint</b> (what contacts trust)\n<tt>%s</tt>"
+                                    % esc(gk.omemo_fmt_fpr(info.fingerprint)), markup=True, selectable=True),
+                         False, False, 0)
+            o.pack_start(wrap_label("%d session%s with contact devices, %d contact key%s known" % (
+                info.sessions, "" if info.sessions == 1 else "s", info.contacts, "" if info.contacts == 1 else "s")),
+                False, False, 0)
+        else:
+            o.pack_start(wrap_label(text), False, False, 0)
+        running = gk.gajim_running()
+        bb = Gtk.Box(spacing=6)
+        bk = Gtk.Button(label="Back up OMEMO…")
+        bk.set_sensitive(bool(info) and not running)
+        bk.connect("clicked", lambda *_: self.on_omemo_backup(jid))
+        rs = Gtk.Button(label="Restore OMEMO…")
+        rs.set_sensitive(not running)
+        rs.connect("clicked", lambda *_: self.on_omemo_restore(jid))
+        for b in (bk, rs):
+            b.set_tooltip_text("Quit Gajim first (Ctrl+Q in Gajim)" if running else None)
+            bb.pack_start(b, False, False, 0)
+        o.pack_start(bb, False, False, 0)
+        if running:
+            o.pack_start(wrap_label("Gajim is running: quit Gajim to back up or restore its OMEMO device."), False, False, 0)
+
+    def omemo_run(self, text, fn, finish):
+        """Run an OMEMO step in a thread (GnuPG may wait on its passphrase prompt), then finish(res, err)."""
+        if self.busy:
+            return
+        self.set_busy(True, text + " GnuPG asks for the passphrase in its own window.")
+
+        def run():
+            try:
+                res, err = fn(), None
+            except gk.KeyError_ as e:
+                res, err = None, str(e)
+            except OSError as e:
+                res, err = None, "%s: %s" % (getattr(e, "filename", "") or "file", e.strerror or e)
+            GLib.idle_add(done, res, err)
+
+        def done(res, err):
+            self.set_busy(False)
+            finish(res, err)
+            return False
+        threading.Thread(target=run, daemon=True).start()
+
+    def on_omemo_backup(self, jid):
+        d = Gtk.FileChooserDialog(title="Back Up OMEMO Device", transient_for=self, action=Gtk.FileChooserAction.SAVE)
+        d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("Save backup", Gtk.ResponseType.OK)
+        d.set_do_overwrite_confirmation(False)     # never replaced: the backup refuses an existing file
+        d.set_current_folder(os.path.join(gk.HOME, "Documents"))
+        d.set_current_name(jid + gk.OMEMO_SUFFIX)
+        d.set_extra_widget(wrap_label("The file holds this device's ID, its identity key (secret), the sessions "
+                                      "with your contacts and the trust you gave their keys. It is encrypted "
+                                      "(AES-256) with a new passphrase that GnuPG asks for; keep that passphrase. "
+                                      "Save it in Documents or on a USB stick (the name must end in %s)."
+                                      % gk.OMEMO_SUFFIX))
+        r, path = d.run(), d.get_filename()
+        d.destroy()
+        if r != Gtk.ResponseType.OK or not path:
+            return
+        if not path.endswith(gk.OMEMO_SUFFIX):
+            path += gk.OMEMO_SUFFIX
+
+        def finish(info, err):
+            self.refresh()
+            if err:
+                self.message(Gtk.MessageType.ERROR, "The OMEMO backup was not written", err)
+            else:
+                self.message(Gtk.MessageType.INFO, "OMEMO backup saved", "%s\n\n%s\n\nTo use this device again "
+                             "after a restart, press Restore OMEMO… here before Gajim connects the account. Back up "
+                             "again whenever you quit Gajim: the sessions change with every message." % (path, info.summary()))
+        self.omemo_run("Writing the OMEMO backup…", lambda: gk.omemo_backup(jid, path), finish)
+
+    def on_omemo_restore(self, jid):
+        d = Gtk.FileChooserDialog(title="Restore OMEMO Device", transient_for=self, action=Gtk.FileChooserAction.OPEN)
+        d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        d.add_button("Open", Gtk.ResponseType.OK)
+        d.set_current_folder(os.path.join(gk.HOME, "Documents"))
+        flt = Gtk.FileFilter(); flt.set_name("OMEMO backups (*%s)" % gk.OMEMO_SUFFIX); flt.add_pattern("*" + gk.OMEMO_SUFFIX)
+        d.add_filter(flt)
+        r, path = d.run(), d.get_filename()
+        d.destroy()
+        if r != Gtk.ResponseType.OK or not path:
+            return
+
+        def opened(bk, err):
+            if err:
+                return self.message(Gtk.MessageType.ERROR, "The OMEMO backup can't be used", err)
+            cur, _ = gk.omemo_status(jid)
+            now = ("This replaces the current OMEMO device of %s (device ID %d), which is kept as a copy next to it."
+                   % (jid, cur.device_id)) if cur else "%s has no OMEMO data on this computer yet." % jid
+            if bk.account.lower() != jid.lower():
+                return self.message(Gtk.MessageType.ERROR, "This backup is for another account",
+                                    "It was made for %s; the chosen account is %s." % (bk.account, jid))
+            if not self.confirm("Restore the OMEMO device of %s?" % jid,
+                                "Backup of %s: %s\n\n%s Don't use this device in two places at once: the sessions "
+                                "would split and messages stop decrypting." % (bk.meta.get("created", "?"),
+                                                                              bk.info.summary(), now), "Restore"):
+                return
+
+            def finish(res, err2):
+                self.refresh()
+                if err2:
+                    self.message(Gtk.MessageType.ERROR, "OMEMO was not restored", err2)
+                else:
+                    info, kept = res
+                    self.message(Gtk.MessageType.INFO, "OMEMO restored", "%s%s\n\nStart Gajim now: contacts see the "
+                                 "same fingerprint as before, so nothing needs to be trusted again. %s" % (
+                                     info.summary(), ("\nThe previous database: %s" % kept) if kept else "",
+                                     LIVE_NOTE))
+            self.omemo_run("Restoring OMEMO…", lambda: gk.omemo_restore(jid, bk), finish)
+        self.omemo_run("Opening the OMEMO backup…", lambda: gk.omemo_read_backup(path), opened)
 
     def fill_contacts(self, jid, home):
         c = self.contacts

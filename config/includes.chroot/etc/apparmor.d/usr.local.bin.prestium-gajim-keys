@@ -2,7 +2,10 @@
 # It reads and writes only Gajim's per-account keyrings (~/.local/share/gajim/openpgp/<JID>/, including the
 # plugin's contacts.db: the contacts' keys list and Trust…, PRE-7), reads
 # Gajim's settings (to list the accounts) and Kleopatra's keyring (~/.gnupg, to import a key), and writes
-# a backup only as a new "*.gajim-key.asc" file in ~/Documents or on a volume under /media. It has no
+# a backup only as a new "*.gajim-key.asc" file in ~/Documents or on a volume under /media. PRE-11: it
+# also reads and replaces Gajim's OMEMO database of an account (~/.local/share/gajim/omemo_<JID>.db; the
+# old one is kept as omemo_<JID>.db.before-import-*) and writes OMEMO backups as new "*.gajim-omemo.asc"
+# files in the same places; never Gajim's messages (logs.db). It has no
 # network: no TCP/UDP, no session or system bus, only unix sockets (Wayland, the gpg-agent of Gajim's
 # keyrings). Its GnuPG runs in the child profile "gpg", which may not touch ~/.gnupg or Gajim's settings
 # at all: to import, the app copies ~/.gnupg's public keyring into a private /tmp/prestium-keys-*/
@@ -50,7 +53,15 @@ profile prestium_gajim_keys /usr/local/bin/prestium-gajim-keys {
   # list (read into memory) and Trust… (one UPDATE, only while Gajim is not running; sqlite's lock and
   # rollback journal next to it). Its gpg (child profile below) still never touches it. Gajim's messages:
   # never.
-  deny @{HOME}/.local/share/gajim/*.db* rw,
+  deny @{HOME}/.local/share/gajim/logs.db* rw,
+  # PRE-11: Gajim's OMEMO database of an account: read into memory (status, backup), and a restore writes
+  # omemo_<JID>.db.prestium-import and renames it into place, after renaming the current file (and an
+  # unfinished -wal/-shm/-journal) to omemo_<JID>.db.before-import-<time>. No sqlite lock: sqlite never
+  # opens these files here. The gpg child may not touch them.
+  owner @{HOME}/.local/share/gajim/omemo_*.db rw,
+  owner @{HOME}/.local/share/gajim/omemo_*.db-{wal,shm,journal} rw,
+  owner @{HOME}/.local/share/gajim/omemo_*.db.prestium-import rw,
+  owner @{HOME}/.local/share/gajim/omemo_*.db.before-import-* rw,
 
   # Kleopatra's keyring, read-only, and only what an import copies: the public keyring (pubring.kbx, or
   # keyboxd's database when common.conf says use-keyboxd) and the secret key files
@@ -74,6 +85,8 @@ profile prestium_gajim_keys /usr/local/bin/prestium-gajim-keys {
   owner @{HOME}/Documents/ r,
   owner @{HOME}/Documents/**.gajim-key.asc w,
   /media/**.gajim-key.asc w,
+  owner @{HOME}/Documents/**.gajim-omemo.asc w,
+  /media/**.gajim-omemo.asc w,
 
   /usr/bin/gpg Cx -> gpg,
   /usr/bin/gpgconf Cx -> gpg,
