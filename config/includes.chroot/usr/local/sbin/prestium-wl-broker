@@ -35,12 +35,24 @@ start in turn is restricted again. Requests (one line on /run/prestium-wl/broker
                      or "error rc N" / "error cancelled" (security review F-07; no sudo rule)
   localweb PAGE      open one of Prestium's local pages in the local-only Firefox: console | torrents |
                      irc-i2p | irc-tor (2.1.1, PRE-13 H1). The browser runs as the system user
-                     prestium-localweb (the only uid the firewall lets reach 127.0.0.1:7070/7685/9000/9010),
+                     prestium-localweb (the only uid the firewall lets reach 127.0.0.1:7071/7685/9000/9010),
                      as its own transient service, on a second restricted socket
-                     /run/prestium-wl/<uid>/localweb/apps (group prestium-localweb). The console
-                     password and The Lounge's sign-in token are read here (root) and reach the browser
-                     in a one-off page in its own private directory, never in a command line. "ok ..."
-                     or "error ..."
+                     /run/prestium-wl/<uid>/localweb/apps (group prestium-localweb). The Lounge's
+                     sign-in token is read here (root) and reaches the browser in a one-off page in its
+                     own private directory, never in a command line. 2.1.1 (PRE-15): one browser and
+                     one window; each page opens as a tab (Firefox's remote, on the browser's own
+                     private D-Bus); the console is http://127.0.0.1:7071/, its filter
+                     (prestium-i2pconsole-proxy), which signs in itself and removes this computer's
+                     address: the browser never gets the console password. The browser gets the
+                     desktop's look (theme, dark mode, icons, cursor, font), read here from the user's
+                     settings and checked against the installed themes. "ok ..." or "error ..."
+                     Also for that browser (2.1.1, PRE-15), on /run/prestium-wl/<uid>/localweb/picker
+                     (only the uid prestium-localweb may use it): "pick TITLE" shows a file dialog as
+                     the user on the full socket; only the file chosen there (16 MB at most) is read as
+                     the user and copied into prestium-localweb's own picked/ folder (removed after
+                     10 minutes). And its downloads: finished files in
+                     /var/lib/prestium-localweb-downloads are moved into the user's ~/Downloads (the
+                     copy is made by a process of the user, from a descriptor the broker opened).
   torrent-add magnet:?... | torrent-add --file PATH   add a torrent to I2P Torrents after the person at
                      the screen confirms; the file is read as the user, the RPC call is made as
                      prestium-localweb (2.1.1, PRE-13 H1)
@@ -107,13 +119,24 @@ LOCALWEB_USER = _test_env("PRESTIUM_WL_LOCALWEB_USER", "prestium-localweb")
 LOCALWEB_HOME = _test_env("PRESTIUM_WL_LOCALWEB_HOME", "/var/lib/prestium-localweb")
 LOCALFOX_START = _test_env("PRESTIUM_WL_LOCALFOX_START", "/usr/local/lib/prestium/prestium-localfox-start")
 TORRENT_ADD = _test_env("PRESTIUM_WL_TORRENT_ADD", "/usr/local/lib/prestium/prestium-localweb-torrent-add")
-CONSOLE_PASS = _test_env("PRESTIUM_WL_CONSOLE_PASS", "/run/prestium/i2pd-console.pass")
+# 2.1.1 (PRE-15): one service for the browser, one short one per extra tab
+LOCALWEB_UNIT = "prestium-localfox"
+LOCALWEB_RUNTIME = "/run/" + LOCALWEB_UNIT
+LOCALWEB_DOWNLOADS = _test_env("PRESTIUM_WL_LOCALWEB_DOWNLOADS", "/var/lib/prestium-localweb-downloads")
+THEME_ROOT = _test_env("PRESTIUM_WL_THEME_ROOT", "/usr/share")
 TORRENTS_URL = _test_env("PRESTIUM_WL_TORRENTS_URL", "/run/prestium-torrents/url")
 LOUNGE = {"irc-i2p": (9000, _test_env("PRESTIUM_WL_LOUNGE_TOKEN", "/run/prestium-thelounge-launch/token"), "thelounge.service"),
           "irc-tor": (9010, _test_env("PRESTIUM_WL_LOUNGE_TOR_TOKEN", "/run/prestium-thelounge-tor-launch/token"), "thelounge-tor.service")}
 LOCALWEB_PAGES = ("console", "torrents", "irc-i2p", "irc-tor")
-LOCALWEB_URL_RE = re.compile(r"\Ahttp://(i2pd:[A-Za-z0-9_-]{8,64}@)?127\.0\.0\.1:(7070|7685|9000|9010)/[A-Za-z0-9/._#-]{0,300}\Z")
-CONSOLE_PASS_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
+# 2.1.1 (PRE-15): the console only through its filter (7071), never with a password in the URL
+LOCALWEB_URL_RE = re.compile(r"\Ahttp://127\.0\.0\.1:(7071|7685|9000|9010)/[A-Za-z0-9/._#-]{0,300}\Z")
+LOOK_NAME_RE = re.compile(r"\A[A-Za-z0-9 ._+-]{1,64}\Z")
+LOOK_FONT_RE = re.compile(r"\A[A-Za-z0-9 ._,+-]{1,80}\Z")
+PICK_MAX = 16 * 1024 * 1024         # bytes of one file given to the local-only Firefox
+PICK_TTL = 600                      # seconds that copy stays
+SWEEP_EVERY = 2                     # seconds between looks at the local-only Firefox's download folder
+SWEEP_STABLE = 3                    # seconds a finished download must stay unchanged before it moves
+SWEEP_MAX = 8 * 1024 * 1024 * 1024  # bytes: larger downloads stay where they are (logged)
 TORRENTS_URL_RE = re.compile(r"\Ahttp://127\.0\.0\.1:7685/[A-Za-z0-9_-]{8,128}/\Z")
 LOUNGE_TOKEN_RE = re.compile(r"\A[0-9a-f]{128}\Z")
 MAGNET_RE = re.compile(r"\Amagnet:\?[\x21-\x7e]{1,4000}\Z")
@@ -207,6 +230,14 @@ INVISIBLE = {"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800", "\u180e"}
 # never shown, even after a letter: CGJ and the variation selectors
 ALWAYS_HIDDEN = re.compile("[\u034f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
+def safe_file_name(path, limit=120):
+    """2.1.1 (PRE-15): a plain file name from a path (no folders, no leading dot, no control characters)."""
+    n = os.path.basename(path or "")
+    n = re.sub(r"[^\w .,+()\[\]-]", "_", n, flags=re.UNICODE)
+    while len(n.encode()) > limit:
+        n = n[:-1]
+    return n.lstrip(". ") or "file"
+
 def printable(text, limit=200):
     """2.1 (verification N-1, N-6, N-8): a path may hold newlines, bidi or zero-width characters, combining
     marks or blank fillers; never let it forge dialog lines or hide part of the text. Text is NFC first,
@@ -297,6 +328,8 @@ class Session:
         self.ctx_conn = None; self.close_w = None
         self.lw_dir = os.path.join(self.dir, "localweb"); self.lw_apps = os.path.join(self.lw_dir, "apps")
         self.lw_close_w = None
+        self.lw_picker = os.path.join(self.lw_dir, "picker"); self.lw_pick_lis = None
+        self.pick_busy = threading.Lock()
         self.kids = {}; self.lock = threading.Lock(); self.pw_busy = threading.Lock()
         self.i2p_busy = threading.Lock(); self.tor_busy = threading.Lock()
         self.clock_busy = threading.Lock(); self.reseed_busy = threading.Lock()
@@ -372,6 +405,10 @@ class Session:
             lis.close(); os.close(close_r)
             if lw:
                 os.close(lw[0]); self.lw_close_w = lw[1]
+                try:
+                    self.picker_listener()
+                except (OSError, RuntimeError) as e:
+                    log("uid %d: no file picker for the local-only Firefox: %s" % (self.uid, e), crit=True)
             self.ctx_conn, self.close_w = c, close_w   # the context lives while close_w is open
             log("uid %d: full Wayland socket locked, restricted socket %s ready" % (self.uid, self.apps))
             return "ok started"
@@ -407,6 +444,97 @@ class Session:
         lis.close()
         return close_r, close_w
 
+    def picker_listener(self):
+        """2.1.1 (PRE-15): /run/prestium-wl/<uid>/localweb/picker, root:prestium-localweb 0660 in the
+        0750 directory; requests are answered only for the uid prestium-localweb."""
+        lgid = grp.getgrnam(LOCALWEB_USER).gr_gid
+        try:
+            os.unlink(self.lw_picker)
+        except FileNotFoundError:
+            pass
+        lis = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+        old = os.umask(0o177); lis.bind(self.lw_picker); os.umask(old)
+        os.chown(self.lw_picker, 0, lgid); os.chmod(self.lw_picker, 0o660)
+        lis.listen(4)
+        self.lw_pick_lis = lis
+        threading.Thread(target=self.picker_loop, args=(lis,), daemon=True).start()
+
+    def picker_loop(self, lis):
+        while True:
+            try:
+                c, _ = lis.accept()
+            except OSError:
+                return       # closed: the session ended
+            threading.Thread(target=self.picker_conn, args=(c,), daemon=True).start()
+
+    def picker_conn(self, c):
+        try:
+            c.settimeout(10)
+            try:
+                lw = pwd.getpwnam(LOCALWEB_USER)
+            except KeyError:
+                return
+            _pid, uid, _gid = peer_pid(c)
+            if uid != lw.pw_uid:
+                log("uid %d: file picker request from uid %d refused" % (self.uid, uid), crit=True)
+                c.sendall(b"error refused\n"); return
+            buf = b""
+            while not buf.endswith(b"\n") and len(buf) <= 1024:
+                d = c.recv(1024)
+                if not d:
+                    break
+                buf += d
+            line = buf.decode("utf-8", "replace").rstrip("\n")
+            if len(buf) > 1024 or not (line == "pick" or line.startswith("pick ")):
+                c.sendall(b"error invalid request\n"); return
+            c.settimeout(None)
+            r = self.pick_file(lw, line[5:])
+            c.sendall((r + "\n").encode())
+        except (OSError, subprocess.SubprocessError) as e:
+            log("uid %d: file picker: %s" % (self.uid, e.__class__.__name__), crit=True)
+        finally:
+            c.close()
+
+    def pick_file(self, lw, title=""):
+        """A file dialog as the user (trusted, on the full socket); only the file chosen there is read
+        (as the user) and copied into prestium-localweb's picked/ folder. "ok PATH" or "error ..." """
+        if not self.pick_busy.acquire(blocking=False):
+            return "error a file dialog is already open"
+        try:
+            t = printable(title, 80)
+            rc, out = self.dialog(["zenity", "--file-selection", "--title",
+                                   "Give one file to the local-only Firefox" + (" (%s)" % t if t else "")],
+                                  capture=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            return "error cancelled"
+        finally:
+            self.pick_busy.release()
+        path = out.strip("\n")
+        if rc != 0 or not path:
+            return "error cancelled"
+        if not RESEED_PATH_RE.match(path) or "/../" in path + "/":
+            return "error invalid file name"
+        ids = dict(user=self.uid, group=self.gid, extra_groups=self.groups) if os.geteuid() == 0 else {}
+        try:
+            r = subprocess.run(["head", "-c", str(PICK_MAX + 1), "--", path], capture_output=True, timeout=60,
+                               env={"PATH": "/usr/bin:/bin"}, cwd="/", stdin=subprocess.DEVNULL, **ids)
+        except (OSError, subprocess.SubprocessError):
+            return "error could not read the file"
+        if r.returncode != 0:
+            return "error could not read the file"
+        if len(r.stdout) > PICK_MAX:
+            return "error the file is larger than 16 MB"
+        d, sub, name = os.path.join(LOCALWEB_HOME, "picked"), secrets.token_hex(12), safe_file_name(path)
+        w = self._as_localweb(lw, ["/bin/sh", "-c", 'umask 077; mkdir -p "$1" && chmod 700 "$1" && '
+                                   'find "$1" -mindepth 1 -maxdepth 1 -type d -mmin +15 -exec rm -rf -- {} + ; '
+                                   'mkdir "$1/$2" && cat > "$1/$2/$3"', "sh", d, sub, name], input=r.stdout)
+        if w.returncode != 0:
+            return "error could not copy the file"
+        tm = threading.Timer(PICK_TTL, lambda: self._as_localweb(lw, ["rm", "-rf", "--", os.path.join(d, sub)]))
+        tm.daemon = True; tm.start()
+        log("uid %d: one file given to the local-only Firefox (%d bytes)" % (self.uid, len(r.stdout)))
+        return "ok " + os.path.join(d, sub, name)
+
     def stop_locked(self):
         for p in list(self.kids.values()):
             try:
@@ -421,13 +549,20 @@ class Session:
             # the local-only Firefox lost its socket; stop its services too (they are not ours to wait for)
             if TOR_RUNNER:
                 try:
-                    subprocess.Popen(["systemctl", "stop", "--no-block", "prestium-localfox-*.service"],
+                    subprocess.Popen(["systemctl", "stop", "--no-block", LOCALWEB_UNIT + ".service",
+                                      LOCALWEB_UNIT + "-*.service"],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except OSError:
                     pass
         if self.ctx_conn is not None:
             self.ctx_conn.s.close(); self.ctx_conn = None
-        for f in (self.apps, getattr(self, "lw_apps", None)):
+        if getattr(self, "lw_pick_lis", None) is not None:
+            try:
+                self.lw_pick_lis.close()
+            except OSError:
+                pass
+            self.lw_pick_lis = None
+        for f in (self.apps, getattr(self, "lw_apps", None), getattr(self, "lw_picker", None)):
             try:
                 if f:
                     os.unlink(f)
@@ -727,13 +862,10 @@ class Session:
                               capture_output=True, timeout=20, **ids, **kw)
 
     def localweb_url(self, page):
-        """The page's URL with its secret, or "error ..." (read as root: the files are root's)."""
+        """The page's URL (with The Lounge's token), or "error ..." (read as root: the files are root's)."""
         if page == "console":
-            try:
-                pw = open(CONSOLE_PASS).read(100).strip()
-            except OSError:
-                pw = ""
-            return "http://i2pd:%s@127.0.0.1:7070/" % pw if CONSOLE_PASS_RE.match(pw) else "http://127.0.0.1:7070/"
+            # 2.1.1 (PRE-15): its filter signs in; the browser never gets the password
+            return "http://127.0.0.1:7071/"
         if page == "torrents":
             try:
                 b = open(TORRENTS_URL).read(300).strip().rstrip("/") + "/"
@@ -751,6 +883,39 @@ class Session:
             return "error The Lounge sign-in token is missing or invalid. Wait a few seconds, then try again."
         return "http://127.0.0.1:%d/packages/thelounge-prestium-autologin/autologin.html#%s" % (port, t)
 
+    def look(self):
+        """2.1.1 (PRE-15): the desktop's look for the local-only Firefox, from the user's settings
+        (org.gnome.desktop.interface, read as the user). Only installed themes and plain values pass;
+        anything else is left out (the default)."""
+        out = {}
+        ids = dict(user=self.uid, group=self.gid, extra_groups=self.groups) if os.geteuid() == 0 else {}
+        try:
+            r = subprocess.run(["gsettings", "list-recursively", "org.gnome.desktop.interface"],
+                               env=self.env({"XDG_CONFIG_HOME": os.path.join(self.home, ".config"),
+                                             "DBUS_SESSION_BUS_ADDRESS": "disabled:", "GSETTINGS_BACKEND": "dconf"}),
+                               cwd="/", stdin=subprocess.DEVNULL, capture_output=True, timeout=5, **ids)
+            text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            text = ""
+        vals = {}
+        for ln in text.splitlines()[:200]:
+            m = re.match(r"\Aorg\.gnome\.desktop\.interface ([a-z-]{1,40}) (?:'([^'\\]{0,100})'|(?:int32 )?([0-9]{1,4}))\Z", ln)
+            if m:
+                vals[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3)
+        for key, env, sub in (("gtk-theme", "PRESTIUM_LW_GTK_THEME", "themes"),
+                              ("icon-theme", "PRESTIUM_LW_ICON_THEME", "icons"),
+                              ("cursor-theme", "PRESTIUM_LW_CURSOR_THEME", "icons")):
+            v = vals.get(key, "")
+            if LOOK_NAME_RE.match(v) and not v.startswith(".") and os.path.isdir(os.path.join(THEME_ROOT, sub, v)):
+                out[env] = v
+        if vals.get("cursor-size", "").isdigit() and 8 <= int(vals["cursor-size"]) <= 256:
+            out["PRESTIUM_LW_CURSOR_SIZE"] = str(int(vals["cursor-size"]))
+        if LOOK_FONT_RE.match(vals.get("font-name", "")):
+            out["PRESTIUM_LW_FONT"] = vals["font-name"]
+        if vals.get("color-scheme") in ("default", "prefer-dark", "prefer-light"):
+            out["PRESTIUM_LW_COLOR_SCHEME"] = vals["color-scheme"]
+        return out
+
     def localweb(self, page):
         if page not in LOCALWEB_PAGES:
             return "error unknown page"
@@ -760,14 +925,14 @@ class Session:
             return "error there is no %s user on this system" % LOCALWEB_USER
         if not os.path.exists(self.lw_apps):
             return "error the local-only browser has no Wayland socket (log out and in again)"
-        unit = "prestium-localfox-%s" % page
-        if TOR_RUNNER and subprocess.run(["systemctl", "is-active", "--quiet", unit + ".service"]).returncode == 0:
-            return "ok already open"
         url = self.localweb_url(page)
         if url.startswith("error"):
             return url
         if not LOCALWEB_URL_RE.match(url):
             return "error invalid page address"
+        # 2.1.1 (PRE-15): one browser; a running one gets the page as a new tab
+        running = bool(TOR_RUNNER) and subprocess.run(["systemctl", "is-active", "--quiet",
+                                                        LOCALWEB_UNIT + ".service"]).returncode == 0
         # one-off page in prestium-localweb's own 0700 directory: the secret is never in a command line
         d = os.path.join(LOCALWEB_HOME, "launch")
         name = secrets.token_hex(16) + ".html"
@@ -781,30 +946,41 @@ class Session:
         path = os.path.join(d, name)
         tm = threading.Timer(LAUNCH_PAGE_TTL, lambda: self._as_localweb(lw, ["rm", "-f", "--", path])); tm.daemon = True; tm.start()
         env = {"HOME": lw.pw_dir, "USER": lw.pw_name, "LOGNAME": lw.pw_name, "PATH": "/usr/bin:/bin",
-               "LANG": "C.UTF-8", "XDG_RUNTIME_DIR": "/run/" + unit, "WAYLAND_DISPLAY": self.lw_apps,
+               "LANG": "C.UTF-8", "XDG_RUNTIME_DIR": LOCALWEB_RUNTIME, "WAYLAND_DISPLAY": self.lw_apps,
                "XDG_SESSION_TYPE": "wayland", "GDK_BACKEND": "wayland", "MOZ_ENABLE_WAYLAND": "1",
-               # no Wayland proxy (its socket is not in the AppArmor profile), no session bus at all
-               # (no AT-SPI: the user's programs can't drive this browser), no accessibility
+               # no Wayland proxy (its socket is not in the AppArmor profile); the session bus is never
+               # reachable (no AT-SPI: the user's programs can't drive this browser): the start script
+               # gives the browser a private bus of its own; no accessibility
                "MOZ_DISABLE_WAYLAND_PROXY": "1", "DBUS_SESSION_BUS_ADDRESS": "disabled:",
-               "NO_AT_BRIDGE": "1", "GTK_A11Y": "none"}
-        argv = [LOCALFOX_START, page, path]
+               "NO_AT_BRIDGE": "1", "GTK_A11Y": "none", "PRESTIUM_LW_SESSION_UID": str(self.uid)}
+        if not running:
+            env.update(self.look())
+        mode = "open" if running else "start"
+        argv = [LOCALFOX_START, mode, path]
         if TOR_RUNNER:
+            unit = LOCALWEB_UNIT + ("-open-%d" % time.time_ns() if running else "")
+            props = ["-p", "RuntimeDirectory=" + LOCALWEB_UNIT, "-p", "RuntimeDirectoryMode=0700"] if not running \
+                else ["--wait", "-p", "RuntimeMaxSec=60"]
             argv = [TOR_RUNNER, "--quiet", "--collect", "--service-type=exec", "--unit", unit,
-                    "-p", "Description=Prestium: local-only Firefox (%s)" % page,
-                    "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER,
-                    "-p", "RuntimeDirectory=" + unit, "-p", "RuntimeDirectoryMode=0700",
-                    "-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "UMask=0027",
+                    "-p", "Description=Prestium: local-only Firefox" + (" (new tab)" if running else ""),
+                    "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER] + props + \
+                   ["-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "UMask=0027",
                     "-p", "WorkingDirectory=" + lw.pw_dir] + \
                    ["--setenv=%s=%s" % kv for kv in sorted(env.items())] + ["--"] + argv
-            r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            try:
+                r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+            except subprocess.TimeoutExpired:
+                return "error the local-only Firefox did not answer"
             if r.returncode != 0:
-                log("uid %d: local-only Firefox (%s) did not start: %s" % (self.uid, page, printable(r.stderr, 300)), crit=True)
-                return "error the local-only Firefox did not start"
+                log("uid %d: local-only Firefox (%s, %s) failed: %s" % (self.uid, page, mode, printable(r.stderr, 300)), crit=True)
+                return "error the local-only Firefox did not start" if not running else "error the local-only Firefox did not open the page"
         else:   # tests
             subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
-        log("uid %d: local-only Firefox opened (%s)" % (self.uid, page))
-        return "ok opened"
+        global localweb_owner
+        localweb_owner = self.uid
+        log("uid %d: local-only Firefox: %s (%s)" % (self.uid, "new tab" if running else "opened", page))
+        return "ok new tab" if running else "ok opened"
 
     def torrent_add(self, raw, pid=0):
         """Add a magnet link or a .torrent file (read as the user) to I2P Torrents, after the person at
@@ -1172,6 +1348,124 @@ def dispatch(uid, cmd, pid=0, emit=None):
         return s.screenshot(cmd == "screenshot-area")
     return "error unknown request"
 
+# 2.1.1 (PRE-15): the session whose local-only Firefox was opened last gets its downloads
+localweb_owner = None
+too_big = set()
+COPY_HELPER = r"""
+import os, sys
+dest, name = sys.argv[1], sys.argv[2]
+try:
+    os.mkdir(dest, 0o700)
+except FileExistsError:
+    pass
+d = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+base, ext = os.path.splitext(name)
+if not base:
+    base, ext = name, ""
+for i in range(1000):
+    n = name if i == 0 else "%s (%d)%s" % (base, i, ext)
+    try:
+        fd = os.open(n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d)
+        break
+    except FileExistsError:
+        continue
+else:
+    sys.exit(3)
+try:
+    with os.fdopen(fd, "wb") as out:
+        while True:
+            b = sys.stdin.buffer.read(1 << 20)
+            if not b:
+                break
+            out.write(b)
+        out.flush(); os.fsync(out.fileno())
+except BaseException:
+    os.unlink(n, dir_fd=d)
+    raise
+print(n)
+"""
+
+def sweep_downloads(s, seen, now):
+    """Move finished downloads of the local-only Firefox into the user's ~/Downloads. A file moves when
+    it is a regular file of prestium-localweb with one link, has no ".part" companion (Firefox's file
+    in progress) and stayed unchanged for SWEEP_STABLE seconds. The broker opens it (never following a
+    link), a process of the user copies it from that descriptor into ~/Downloads under a new name (never
+    over a file), then the broker removes it if it is still the same file."""
+    try:
+        lw = pwd.getpwnam(LOCALWEB_USER)
+        dfd = os.open(LOCALWEB_DOWNLOADS, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except (KeyError, OSError):
+        return
+    try:
+        names = os.listdir(dfd)
+        for n in names[:500]:
+            if n.startswith(".") or n.endswith(".part") or n + ".part" in names:
+                continue
+            try:
+                st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != lw.pw_uid or st.st_nlink != 1:
+                continue
+            key = (n, st.st_ino, st.st_size, st.st_mtime_ns)
+            first = seen.setdefault(key, now)
+            if now - first < SWEEP_STABLE or now - st.st_mtime < SWEEP_STABLE:
+                continue
+            if st.st_size > SWEEP_MAX:
+                if key not in too_big:
+                    too_big.add(key)
+                    log("uid %d: a download larger than %d bytes stays in %s" % (s.uid, SWEEP_MAX, LOCALWEB_DOWNLOADS))
+                continue
+            try:
+                fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+            except OSError:
+                continue
+            try:
+                fst = os.fstat(fd)
+                if (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev) or not stat.S_ISREG(fst.st_mode):
+                    continue
+                ids = dict(user=s.uid, group=s.gid, extra_groups=s.groups) if os.geteuid() == 0 else {}
+                r = subprocess.run([sys.executable, "-I", "-c", COPY_HELPER, os.path.join(s.home, "Downloads"),
+                                    safe_file_name(n)], stdin=fd, capture_output=True, timeout=1800,
+                                   env={"PATH": "/usr/bin:/bin", "HOME": s.home}, cwd="/", **ids)
+            except (OSError, subprocess.SubprocessError) as e:
+                log("uid %d: a download could not be moved: %s" % (s.uid, e.__class__.__name__), crit=True)
+                continue
+            finally:
+                os.close(fd)
+            if r.returncode != 0:
+                log("uid %d: a download could not be moved (exit %d)" % (s.uid, r.returncode), crit=True)
+                continue
+            try:
+                again = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+                if again.st_ino == st.st_ino:
+                    os.unlink(n, dir_fd=dfd)
+            except OSError:
+                pass
+            seen.pop(key, None)
+            log("uid %d: a download of the local-only Firefox moved to ~/Downloads" % s.uid)
+        for k in [k for k, t in seen.items() if now - t > 3600]:
+            seen.pop(k, None)
+    finally:
+        os.close(dfd)
+
+def downloads_mover():
+    seen = {}
+    while True:
+        time.sleep(SWEEP_EVERY)
+        with sessions_lock:
+            if localweb_owner is not None:
+                s = sessions.get(localweb_owner)
+            else:   # e.g. after a restart of the broker: the only session, if there is one
+                live = [x for x in sessions.values() if x.alive()]
+                s = live[0] if len(live) == 1 else None
+        if s is None or not s.alive():
+            continue
+        try:
+            sweep_downloads(s, seen, time.time())
+        except Exception as e:
+            log("downloads: %s" % e.__class__.__name__, crit=True)
+
 def reaper():
     while True:
         time.sleep(2)
@@ -1212,6 +1506,7 @@ def main():
     except KeyError:
         os.chmod(BROKER, 0o666)
     threading.Thread(target=reaper, daemon=True).start()
+    threading.Thread(target=downloads_mover, daemon=True).start()   # 2.1.1 (PRE-15)
     subprocess.run(["systemd-notify", "--ready"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log("listening on %s" % BROKER)
     srv.serve_forever()

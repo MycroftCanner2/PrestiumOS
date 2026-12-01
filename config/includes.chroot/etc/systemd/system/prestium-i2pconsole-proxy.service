@@ -1,0 +1,51 @@
+# Prestium 2.1.1 (PRE-15): filtering proxy in front of the i2pd web console. The local-only Firefox
+# talks to 127.0.0.1:7071 only; this proxy alone may reach the console (127.0.0.1:7070, ferm) and read
+# its per-boot password, and it removes this computer's address from every page (see the script).
+[Unit]
+Description=Prestium i2pd console filter (removes this computer's address)
+After=network.target i2pd.service
+# never without its AppArmor profile (as onion-grater)
+AssertSecurity=apparmor
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/prestium-i2pconsole-proxy
+User=prestium-i2pconsole
+Group=prestium-i2pconsole
+AppArmorProfile=prestium_i2pconsole_proxy
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/var/lib -/home -/root
+# loopback IPv4 TCP only (and the journal's socket)
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

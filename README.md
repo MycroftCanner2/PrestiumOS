@@ -73,7 +73,12 @@ features.
   or reserved addresses, Tor no multicast or reserved ones (bridges on your LAN still work). Your
   programs can't reach the I2P console, the torrent client or The Lounge either: only the local-only
   Firefox can, which runs as its own system user (`prestium-localweb`), started for you by the desktop.
-  Files it saves go to `/var/lib/prestium-localweb-downloads` (you can read and copy them from there).
+  It opens Prestium's pages as tabs of one window, with the desktop's theme (dark mode too) and The
+  Lounge's notifications; files it saves land in `~/Downloads` (the desktop moves them there from the
+  browser's own folder), and its file picker is a dialog of the desktop's: only the file you choose
+  there is given to the browser, which still sees no folder of yours. It reaches the I2P console only
+  through a filter (`prestium-i2pconsole-proxy`, its own system user, the only one the firewall lets
+  reach the console) that signs in for it and takes this computer's address out of the pages (below).
   In the terminal, `http_proxy` and `https_proxy` point to i2pd (127.0.0.1:4450), an I2P-only proxy with
   no outproxy, so command-line tools reach `.i2p` sites only. For clearnet, use Tor
   (`curl --socks5-hostname 127.0.0.1:9050`) or the I2P outproxy (`curl -x http://127.0.0.1:4444`).
@@ -108,7 +113,8 @@ features.
   default 5+5 for the torrent client. Torrents (I2P) announces to I2P's usual open trackers (postman,
   DgTrack, InsulaOcculta, skank, atia, dg2) as well as the DHT, so magnet links without a tracker still find
   peers. To add a `.torrent` file, open it with *Torrents (I2P)* from the file manager (or run
-  `prestium-torrents FILE`) and confirm; the local-only Firefox itself sees no folder of yours. Torrents keep their list and progress across i2pd restarts (persistent destination and
+  `prestium-torrents FILE`) and confirm, drop it on the torrent page, or pick it in the page's own file
+  dialog (the desktop's; only that file is given to the browser). Torrents keep their list and progress across i2pd restarts (persistent destination and
   DHT peer list), on the Connection Assistant's hops (default 3). i2pd relays
   other people's traffic at the *Low* share level by default (`i2pd.conf`: bandwidth class L, 32 KB/s,
   at most 30 % of it for relaying; floodfill off); the assistant also offers Medium (50 % of 64 KB/s)
@@ -120,6 +126,17 @@ features.
   the two: the I2P router's published address is the address your Tor connections come from. I2P
   hides what you do and whom you talk to, not that this address runs I2P. If that matters, don't
   start Prestium on that network, or connect through one whose address you don't mind being seen.
+  **The I2P console without your address:** the console (*I2P Router Console*) opens through a filter
+  that removes, before the page reaches the browser, the external address table (NTCP2 and SSU2,
+  IPv4 and IPv6, address and port), the Router Ident (anyone can look the router's address up by it),
+  this computer's address and router hash wherever else they appear, and every other non-loopback IP
+  address on every page but *Transports*. *Transports* still lists the routers yours is connected to,
+  with their addresses (they are other people's, and yours is removed there too). Network status
+  ("OK", "Firewalled"), router caps, traffic and tunnels stay. The console's *Set log level* command
+  is refused (detailed logs record addresses). If the filter can't check a page, it shows an error
+  instead of the page. So the window, a screenshot or a screen share of it doesn't show the address in
+  what i2pd 3.0.0 prints today; an address in a form the filter doesn't recognise could still show,
+  and i2pd's own logs (`/var/log/i2pd`, the *Logs* viewer) and the network database still hold it.
 - **Messenger (Gajim):** Tor and I2P proxies ready to use. Gajim ships Tor
   (SOCKS5 127.0.0.1:9050) plus I2P (SOCKS5 127.0.0.1:4447 and HTTP 127.0.0.1:4444) proxy
   profiles, with Tor as the global default; choose another per account in Account Settings.

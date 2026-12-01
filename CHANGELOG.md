@@ -175,16 +175,17 @@ baseline); F-25 follows up F-22.
   transient service (`ProtectHome=yes`, `PrivateTmp=yes`, no session bus, `UMask=0027`) on a second
   restricted Wayland socket, `/run/prestium-wl/<uid>/localweb/apps` (root:prestium-localweb 0660).
   The broker reads the console password (now root-only, 0600) and The Lounge's sign-in token and hands
-  them over in a one-off page in the browser's own 0700 directory, never in a command line.
+  them over in a one-off page in the browser's own 0700 directory, never in a command line (F-27: the
+  console password now goes to the console's filter only).
   `prestium-localfox`, `prestium-i2p-console`, `prestium-irc` and `prestium-torrents` only name the page.
   Adding a torrent goes through the broker too (`torrent-add`, confirmed in a dialog; the file is read
   as the user, the RPC call is made as `prestium-localweb`); before, `prestium-torrents FILE` posted to
-  the RPC as `user`, which the firewall refused. What changes for you: each local page opens in a
-  window and profile of its own (asking again for an open page does nothing), the browser saves to
-  `/var/lib/prestium-localweb-downloads` (readable by you) instead of `~/Downloads`, and its file
-  picker no longer sees your home: add a `.torrent` from the file manager (*Open With Torrents (I2P)*)
-  or with `prestium-torrents FILE`. Not yet tried on a booted ISO (Firefox on the second socket, as a
-  system user, without D-Bus). Tests: `tests/test_localweb_broker.py`, `tests/test_localfox_argv.sh`,
+  the RPC as `user`, which the firewall refused. Its file picker sees no folder of yours; add a
+  `.torrent` from the file manager (*Open With Torrents (I2P)*) or with `prestium-torrents FILE`. (As
+  first made, each local page opened in a window and profile of its own with GTK's default look and no
+  notifications, and the browser saved to `/var/lib/prestium-localweb-downloads`; F-26 brings back one
+  window, the desktop's look, notifications, `~/Downloads` and a file picker.) Not yet tried on a
+  booted ISO (Firefox on the second socket, as a system user). Tests: `tests/test_localweb_broker.py`, `tests/test_localfox_argv.sh`,
   `tests/test_firewall_netns.sh`.
 
 - **i2pd's port closes when i2pd stops, and only i2pd may answer on it (F-18).** The inbound rule for
@@ -275,6 +276,66 @@ baseline); F-25 follows up F-22.
   stem's Controller, as Nyx does, through the real filter code to a stand-in Tor; Nyx 2.1.0 itself was
   run against them once by hand, from the upstream 2.1.0 source with Debian's `python3.11.patch`
   (`inspect.getfullargspec`), the only code patch in Debian's 2.1.0-3). Test: `tests/test_onion_grater_nyx.py`.
+
+- **The local-only Firefox gets one window, the desktop's look, notifications, `~/Downloads` and a
+  file picker back, still without your home (F-26).** F-17 left it a window and profile per page, GTK's
+  default look, no notifications, downloads in a folder you could only read, and no way to pick a file.
+  Now: one browser and one profile; each page (console, torrents, IRC (I2P), IRC (Tor)) opens as a new
+  tab (Firefox's remote, on a private dbus-daemon of the browser's own in `/run/prestium-localfox`,
+  0700, with `bus.conf` letting only `prestium-localweb` connect and starting nothing on demand; the
+  session bus stays out of reach, so there is still no AT-SPI and no notification or secrets service).
+  On that bus a small portal (`prestium-localweb-portal`) answers only Settings and FileChooser.
+  *Look:* the broker reads the user's `org.gnome.desktop.interface` settings (theme, icons, cursor,
+  font, color scheme) as the user, passes only installed theme names and plain values, and the start
+  script sets `GTK_THEME` (with `:dark` for *prefer-dark*) and the cursor; GTK and Firefox read the same
+  values (dark mode included) from the portal. The look is read when the browser starts. *Notifications:*
+  Firefox's own small alert windows (`alerts.useSystemBackend` off: no D-Bus notification service is
+  reachable), allowed for The Lounge (127.0.0.1:9000 and 9010) only, every other site's request blocked
+  (policies.json). This is the safest working variant, not the desktop's notification bubbles.
+  *Downloads:* Firefox still writes into `/var/lib/prestium-localweb-downloads` (all it may write); the
+  broker moves each finished file (a regular file of `prestium-localweb`, one link, no `.part`
+  companion, unchanged for 3 s, 8 GB at most) into `~/Downloads`: it opens the file without following
+  links and a process of the user copies it from that descriptor under a new plain name (never over a
+  file, never through a link), then the broker removes the original if it is still the same file.
+  Firefox's download list then shows the file as moved. "Save Page As" also goes to that folder (no
+  dialog). *File picker:* the portal asks the broker on `/run/prestium-wl/<uid>/localweb/picker`
+  (root:prestium-localweb 0660; the broker answers only that uid, one dialog at a time); the broker
+  shows a file dialog as the user on the full Wayland socket (so the browser can't draw or answer it),
+  reads only the file chosen there (16 MB at most) as the user, and copies it into the browser's own
+  `picked/` folder (0700, removed after 10 minutes). Folders can't be picked. The `.torrent` routes of
+  F-17 (file manager, `prestium-torrents FILE`, the confirmation) and drag and drop are unchanged.
+  AppArmor: the browser's profile adds its private bus and runtime directory, still nothing in `/home`.
+  Not tried on a booted ISO: Firefox's remote on the private bus, the portal with real GTK and Firefox
+  (theme, dark mode, the picker), Firefox's alert windows on labwc, and the moves on the live system;
+  the tests run the broker code, the start script, the real dbus-daemon and the portal with stand-ins.
+  Tests: `tests/test_localweb_broker.py`, `tests/test_localweb_portal.py`, `tests/test_localfox_argv.sh`.
+
+- **The I2P console goes through a filter that removes this computer's address (F-27).** The console
+  shows the router's external address and ports and its Router Ident (which leads to the address in the
+  netDb), so the window, a screenshot or a screen share gave the address away. Now
+  `prestium-i2pconsole-proxy` (uid `prestium-i2pconsole`, its own hardened unit, `ProtectSystem=strict`,
+  no capabilities, `IPAddressAllow=localhost`, AF_INET and AF_UNIX only, AppArmor `prestium_i2pconsole_proxy`
+  enforced) listens on 127.0.0.1:7071 and is the only uid ferm lets reach the console on 7070; the
+  local-only Firefox gets 7071 instead of 7070. The console password file is root:prestium-i2pconsole
+  0640: the filter signs in, the browser never gets the password (and no program of the user can read
+  it). Derived from i2pd 3.0.0's `daemon/HTTPServer.cpp` and matched by markup and by value, not by the
+  (translatable) labels. Removed: the main page's `extaddr` table (NTCP2/SSU2, v4/v6, address and port,
+  or "supported :port"); the Router Ident; this computer's addresses and router hash, learned from the
+  main page (read again at most every 30 s before any other page), on every page; and every IPv4
+  address that isn't loopback and every IPv6 address in brackets or with `::` on every page but
+  Transports. Kept: Transports' list of peers with their addresses (other routers'; this computer's
+  own is removed there too), network status, router caps, version, traffic, tunnels ("me"), local
+  destinations, SAM sessions, I2P tunnels, and the commands with i2pd's own tokens (they pass in the
+  query string, untouched), except *set_loglevel*, which is refused (debug and info logs record
+  addresses). Only GET and HEAD; the browser's own Authorization header is never forwarded; gzip and
+  deflate are decoded, chunked answers read whole, Content-Length recomputed, `Refresh` kept when it is
+  i2pd's own form; anything else (another encoding or type, not UTF-8, larger than 8 MB, an `extaddr`
+  table without an end, a wrong password, the console down, a learned address that survived) gets an
+  error page, never the unfiltered page. Limits: an address in a form the filter doesn't recognise
+  (an IPv6 address without brackets or `::`, on Transports) could still show; i2pd's logs and the
+  network database still hold the address; anything that reaches 7070 directly (only the filter's uid
+  can) sees everything. Not tried on a booted ISO (the test runs the filter against a stand-in console
+  with i2pd 3.0.0's markup). Tests: `tests/test_i2pconsole_proxy.py`, `tests/test_firewall_netns.sh`.
 
 ### New
 - **Gajim OpenPGP Keys** (`/usr/local/bin/prestium-gajim-keys`, *Communication* menu after Gajim),

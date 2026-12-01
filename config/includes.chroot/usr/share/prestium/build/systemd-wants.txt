@@ -8,6 +8,7 @@
 /etc/systemd/system/multi-user.target.wants/prestium-clockfix.service ../prestium-clockfix.service
 /etc/systemd/system/multi-user.target.wants/prestium-initramfs-shutdown.service /etc/systemd/system/prestium-initramfs-shutdown.service
 /etc/systemd/system/multi-user.target.wants/prestium-onion-grater.service /etc/systemd/system/prestium-onion-grater.service
+/etc/systemd/system/multi-user.target.wants/prestium-i2pconsole-proxy.service /etc/systemd/system/prestium-i2pconsole-proxy.service
 /etc/systemd/system/multi-user.target.wants/prestium-timesync.service /etc/systemd/system/prestium-timesync.service
 /etc/systemd/system/multi-user.target.wants/prestium-usb-watchdog.service /etc/systemd/system/prestium-usb-watchdog.service
 /etc/systemd/system/multi-user.target.wants/prestium-vm-netcheck.service /etc/systemd/system/prestium-vm-netcheck.service

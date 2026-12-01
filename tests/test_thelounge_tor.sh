@@ -31,7 +31,7 @@ blk=$(sed -n '/mod owner uid-owner \$lounge_tor_uid {/,/^\t\t\t}/p' "$F" | grep 
 # its block comes before the generic loopback rules, so nothing later can accept its packets
 a=$(grep -n 'uid-owner \$lounge_tor_uid {' "$F" | cut -d: -f1); b=$(grep -n 'daddr 127.0.0.1 proto tcp syn dport \$user_ports' "$F" | cut -d: -f1)
 [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && ok "ferm: thelounge-tor block before the shared loopback rules" || bad "ferm order"
-grep -q 'dport (7070 7685 9000 9010) ACCEPT;' <<<"$rules" && ok "ferm: local-only Firefox may reach 9010" || bad "ferm localweb 9010"
+grep -q 'dport (7071 7685 9000 9010) ACCEPT;' <<<"$rules" && ok "ferm: local-only Firefox may reach 9010" || bad "ferm localweb 9010"
 grep -qx 'def $user_ports = (4444 4447 4450 7659 7660 9050 17600:17650);' <<<"$rules" && ok "ferm: desktop user's ports unchanged (no 9010)" || bad "user_ports changed"
 if command -v ferm >/dev/null; then
   out=$(ferm --noexec --lines "$F" 2>&1) || true

@@ -1,0 +1,213 @@
+#!/usr/bin/python3 -I
+"""Prestium 2.1.1 (PRE-15): a very small xdg-desktop-portal for the local-only Firefox, on its own
+private bus (see prestium-localfox-start). It runs as prestium-localweb and answers two interfaces:
+
+  org.freedesktop.portal.Settings     the look: org.gnome.desktop.interface (gtk-theme, icon-theme,
+                                      cursor-theme, cursor-size, font-name, color-scheme) and
+                                      org.freedesktop.appearance color-scheme (dark mode). The values
+                                      come from the broker (the user's settings, checked there) through
+                                      the environment and are checked again here.
+  org.freedesktop.portal.FileChooser  OpenFile: asks the Wayland broker (socket
+                                      /run/prestium-wl/<uid>/localweb/picker, which only this uid may
+                                      open) to show a file dialog as the user; the broker copies only
+                                      the file chosen there into $HOME/picked/ and answers with its path.
+                                      SaveFile: no dialog; the file goes into the download folder
+                                      (/var/lib/prestium-localweb-downloads), from where the broker
+                                      moves finished files into ~/Downloads.
+
+Nothing else: no other portal, nothing that starts programs or reaches the user's session."""
+import os, re, socket, sys, threading, urllib.parse
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+PICKER_DIR = os.environ.get("PRESTIUM_LW_PICKER_DIR", "") if os.environ.get("PRESTIUM_LW_PORTAL_TEST") == "1" else ""
+DOWNLOADS = os.environ.get("PRESTIUM_LW_DOWNLOADS", "/var/lib/prestium-localweb-downloads") \
+    if os.environ.get("PRESTIUM_LW_PORTAL_TEST") == "1" else "/var/lib/prestium-localweb-downloads"
+PICKED = os.path.join(os.environ.get("HOME", "/var/lib/prestium-localweb"), "picked") + "/"
+NAME_RE = re.compile(r"\A[A-Za-z0-9 ._+-]{1,64}\Z")
+FONT_RE = re.compile(r"\A[A-Za-z0-9 ._,+-]{1,80}\Z")
+PATH_RE = re.compile(r"\A/[A-Za-z0-9 /._+,()-]{1,500}\Z")
+
+def env_name(key, default, rx=NAME_RE):
+    v = os.environ.get(key, "")
+    return v if rx.match(v) else default
+
+SCHEME = os.environ.get("PRESTIUM_LW_COLOR_SCHEME", "")
+SCHEME = SCHEME if SCHEME in ("default", "prefer-dark", "prefer-light") else "default"
+try:
+    CSIZE = int(os.environ.get("PRESTIUM_LW_CURSOR_SIZE", "24"))
+except ValueError:
+    CSIZE = 24
+CSIZE = CSIZE if 8 <= CSIZE <= 256 else 24
+SETTINGS = {
+    "org.gnome.desktop.interface": {
+        "gtk-theme": GLib.Variant("s", env_name("PRESTIUM_LW_GTK_THEME", "Adwaita")),
+        "icon-theme": GLib.Variant("s", env_name("PRESTIUM_LW_ICON_THEME", "Adwaita")),
+        "cursor-theme": GLib.Variant("s", env_name("PRESTIUM_LW_CURSOR_THEME", "Adwaita")),
+        "cursor-size": GLib.Variant("i", CSIZE),
+        "font-name": GLib.Variant("s", env_name("PRESTIUM_LW_FONT", "Cantarell 11", FONT_RE)),
+        "color-scheme": GLib.Variant("s", SCHEME),
+    },
+    # 0 no preference, 1 dark, 2 light
+    "org.freedesktop.appearance": {
+        "color-scheme": GLib.Variant("u", {"default": 0, "prefer-dark": 1, "prefer-light": 2}[SCHEME]),
+    },
+}
+
+XML = """<node>
+ <interface name="org.freedesktop.portal.Settings">
+  <method name="ReadAll"><arg type="as" name="namespaces" direction="in"/>
+   <arg type="a{sa{sv}}" name="value" direction="out"/></method>
+  <method name="Read"><arg type="s" name="namespace" direction="in"/><arg type="s" name="key" direction="in"/>
+   <arg type="v" name="value" direction="out"/></method>
+  <method name="ReadOne"><arg type="s" name="namespace" direction="in"/><arg type="s" name="key" direction="in"/>
+   <arg type="v" name="value" direction="out"/></method>
+  <signal name="SettingChanged"><arg type="s" name="namespace"/><arg type="s" name="key"/><arg type="v" name="value"/></signal>
+  <property name="version" type="u" access="read"/>
+ </interface>
+ <interface name="org.freedesktop.portal.FileChooser">
+  <method name="OpenFile"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/>
+   <arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
+  <method name="SaveFile"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/>
+   <arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
+  <method name="SaveFiles"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/>
+   <arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
+  <property name="version" type="u" access="read"/>
+ </interface>
+</node>"""
+REQ_XML = """<node><interface name="org.freedesktop.portal.Request"><method name="Close"/>
+ <signal name="Response"><arg type="u" name="response"/><arg type="a{sv}" name="results"/></signal></interface></node>"""
+NODE = Gio.DBusNodeInfo.new_for_xml(XML)
+REQ = Gio.DBusNodeInfo.new_for_xml(REQ_XML).interfaces[0]
+TOKEN_RE = re.compile(r"\A[A-Za-z0-9_]{1,64}\Z")
+busy = threading.Lock()
+counter = [0]
+
+def match(ns, patterns):
+    if not patterns:
+        return True
+    for p in patterns:
+        if p == ns or (p.endswith("*") and ns.startswith(p[:-1])):
+            return True
+    return False
+
+def safe_name(n):
+    n = os.path.basename(n or "")
+    n = re.sub(r"[^A-Za-z0-9 ._+,()-]", "_", n)[:120].lstrip(". ") or "download"
+    return n
+
+def ask_broker(title):
+    """One file chosen at the screen, copied for this browser: its path, or None."""
+    uid = os.environ.get("PRESTIUM_LW_SESSION_UID", "")
+    if not PICKER_DIR and not re.match(r"\A[0-9]{1,10}\Z", uid):
+        return None
+    d = PICKER_DIR or "/run/prestium-wl/%s/localweb" % uid
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+    s.settimeout(900)
+    try:
+        s.connect(os.path.join(d, "picker"))
+        t = re.sub(r"[^\x20-\x7e]", " ", title or "")[:120]
+        s.sendall(("pick %s\n" % t).encode())
+        buf = b""
+        while not buf.endswith(b"\n") and len(buf) < 4096:
+            c = s.recv(4096)
+            if not c:
+                break
+            buf += c
+    except OSError:
+        return None
+    finally:
+        s.close()
+    line = buf.decode("utf-8", "replace").strip()
+    if not line.startswith("ok "):
+        return None
+    p = line[3:]
+    if not PATH_RE.match(p) or "/../" in p or not p.startswith(PICKED) or not os.path.isfile(p):
+        return None
+    return p
+
+class Portal:
+    def __init__(self, conn):
+        self.conn = conn
+        for iface in NODE.interfaces:
+            conn.register_object("/org/freedesktop/portal/desktop", iface, self.call, self.prop, None)
+
+    def prop(self, conn, sender, path, iface, name):
+        if name == "version":
+            return GLib.Variant("u", 2 if iface.endswith("Settings") else 3)
+        return None
+
+    def request(self, sender, options):
+        token = options.get("handle_token")
+        token = token if isinstance(token, str) and TOKEN_RE.match(token) else None
+        counter[0] += 1
+        token = token or "prestium%d" % counter[0]
+        path = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender.lstrip(":").replace(".", "_"), token)
+        rid = self.conn.register_object(path, REQ, lambda c, s, p, i, m, a, inv: (inv.return_value(None),
+                                        self.conn.unregister_object(rid)), None, None)
+        return path, rid
+
+    def respond(self, sender, path, rid, code, results):
+        def emit():
+            try:
+                self.conn.emit_signal(sender, path, "org.freedesktop.portal.Request", "Response",
+                                      GLib.Variant("(ua{sv})", (code, results)))
+            finally:
+                self.conn.unregister_object(rid)
+            return False
+        GLib.idle_add(emit)
+
+    def call(self, conn, sender, path, iface, method, args, inv):
+        a = args.unpack()
+        if iface == "org.freedesktop.portal.Settings":
+            if method == "ReadAll":
+                out = {ns: kv for ns, kv in SETTINGS.items() if match(ns, a[0])}
+                return inv.return_value(GLib.Variant("(a{sa{sv}})", (out,)))
+            v = SETTINGS.get(a[0], {}).get(a[1])
+            if v is None:
+                return inv.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Requested setting not found")
+            # Read (deprecated) wraps the value once more; ReadOne doesn't
+            return inv.return_value(GLib.Variant("(v)", (GLib.Variant("v", v) if method == "Read" else v,)))
+        if iface != "org.freedesktop.portal.FileChooser":
+            return inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "no such method")
+        options = a[2] if len(a) > 2 and isinstance(a[2], dict) else {}
+        rpath, rid = self.request(sender, options)
+        inv.return_value(GLib.Variant("(o)", (rpath,)))
+        if method in ("SaveFile", "SaveFiles"):
+            if method == "SaveFiles":
+                return self.respond(sender, rpath, rid, 2, {})
+            name = safe_name(options.get("current_name", ""))
+            uri = "file://" + urllib.parse.quote(os.path.join(DOWNLOADS, name))
+            return self.respond(sender, rpath, rid, 0, {"uris": GLib.Variant("as", [uri])})
+        if options.get("directory"):
+            return self.respond(sender, rpath, rid, 2, {})
+        title = a[1] if isinstance(a[1], str) else ""
+        def work():
+            if not busy.acquire(blocking=False):
+                return self.respond(sender, rpath, rid, 2, {})
+            try:
+                p = ask_broker(title)
+            finally:
+                busy.release()
+            if p is None:
+                return self.respond(sender, rpath, rid, 1, {})
+            self.respond(sender, rpath, rid, 0, {"uris": GLib.Variant("as", ["file://" + urllib.parse.quote(p)])})
+        threading.Thread(target=work, daemon=True).start()
+
+def main():
+    loop = GLib.MainLoop()
+    addr = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
+    if not addr.startswith("unix:path="):
+        print("prestium-localweb-portal: no private bus", file=sys.stderr); return 2
+    conn = Gio.DBusConnection.new_for_address_sync(
+        addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    Portal(conn)
+    Gio.bus_own_name_on_connection(conn, "org.freedesktop.portal.Desktop", Gio.BusNameOwnerFlags.NONE,
+                                   None, lambda *a: loop.quit())
+    conn.connect("closed", lambda *a: loop.quit())
+    loop.run()
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

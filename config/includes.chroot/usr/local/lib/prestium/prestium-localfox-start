@@ -1,21 +1,55 @@
 #!/bin/sh
 # Prestium 2.1.1 (PRE-13 H1): start the local-only Firefox as the system user prestium-localweb.
-#   prestium-localfox-start PAGE LAUNCH-PAGE
-# Run only by the Wayland broker, as a transient service (User=prestium-localweb, ProtectHome=yes,
-# PrivateTmp=yes; see "localweb" in /usr/local/sbin/prestium-wl-broker). PAGE (console, torrents,
-# irc-i2p, irc-tor) picks the profile: each page has its own, so each opens as its own window and a
-# second request for an open page changes nothing. LAUNCH-PAGE is the one-off page the broker wrote in
-# $HOME/launch, which forwards to the page (with the console password or The Lounge's token).
-# The firewall lets this uid reach only 127.0.0.1 ports 7070, 7685, 9000 and 9010.
+#   prestium-localfox-start start LAUNCH-PAGE   the browser itself (service prestium-localfox)
+#   prestium-localfox-start open LAUNCH-PAGE    a new tab in the running browser (prestium-localfox-open-*)
+# Run only by the Wayland broker, as transient services (User=prestium-localweb, ProtectHome=yes,
+# PrivateTmp=yes; see "localweb" in /usr/local/sbin/prestium-wl-broker). LAUNCH-PAGE is the one-off
+# page the broker wrote in $HOME/launch, which forwards to the page (with The Lounge's token).
+# 2.1.1 (PRE-15): one browser, one profile, one window; every page opens as a tab of it. Firefox finds
+# its running copy over D-Bus, on a bus of its own: a private dbus-daemon in the service's runtime
+# directory (/run/prestium-localfox, 0700, only this uid; no services to start, see
+# /usr/local/share/prestium-localfox/bus.conf). The session's bus stays out of reach (no AT-SPI: the
+# user's programs can't drive this browser). On that bus a small portal (prestium-localweb-portal) gives
+# GTK and Firefox the desktop's look (theme, dark mode, icons, cursor, font; read by the broker from the
+# user's settings, checked there and again here) and the file picker (a dialog the broker shows as the
+# user; only the file chosen there is copied here).
+# The firewall lets this uid reach only 127.0.0.1 ports 7071 (the i2pd console's filter), 7685, 9000
+# and 9010.
 set -eu
 umask 027
-case "${1:-}" in console|torrents|irc-i2p|irc-tor) ;; *) echo "prestium-localfox-start: unknown page" >&2; exit 2 ;; esac
+case "${1:-}" in start|open) ;; *) echo "prestium-localfox-start: start|open LAUNCH-PAGE" >&2; exit 2 ;; esac
 case "${2:-}" in "$HOME"/launch/*.html) ;; *) echo "prestium-localfox-start: bad launch page" >&2; exit 2 ;; esac
 case "$2" in *[!A-Za-z0-9/._-]*|*/../*|*/./*) echo "prestium-localfox-start: bad launch page" >&2; exit 2 ;; esac
-P=$HOME/profiles/$1
+case "${XDG_RUNTIME_DIR:-}" in /run/prestium-localfox) ;; *) echo "prestium-localfox-start: bad runtime directory" >&2; exit 2 ;; esac
+P=$HOME/profiles/main
+BUS=$XDG_RUNTIME_DIR/bus
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$BUS" MOZ_DBUS_REMOTE=1 GTK_USE_PORTAL=1
+FF="/opt/firefox/firefox --name prestium-localfox --class PrestiumLocalFirefox --profile $P"
+
+if [ "$1" = open ]; then
+	[ -S "$BUS" ] || { echo "prestium-localfox-start: the browser is not running" >&2; exit 3; }
+	exec $FF --new-tab "file://$2"
+fi
+
+# the look: the broker passes the user's settings; anything unexpected falls back to the default
+ok() { case "$1" in ""|*[!A-Za-z0-9\ ._+-]*) return 1 ;; esac; [ ${#1} -le 64 ]; }
+T=${PRESTIUM_LW_GTK_THEME:-}; ok "$T" && [ -d "/usr/share/themes/$T" ] || T=Adwaita
+case "${PRESTIUM_LW_COLOR_SCHEME:-}" in prefer-dark) export GTK_THEME="$T:dark" ;; *) export GTK_THEME="$T" ;; esac
+C=${PRESTIUM_LW_CURSOR_THEME:-}; ok "$C" && [ -d "/usr/share/icons/$C" ] && export XCURSOR_THEME="$C"
+case "${PRESTIUM_LW_CURSOR_SIZE:-}" in [1-9][0-9]|[1-9][0-9][0-9]) export XCURSOR_SIZE="$PRESTIUM_LW_CURSOR_SIZE" ;; esac
+
 mkdir -p "$P"
 chmod 700 "$HOME/profiles" "$P"
 cp -f /usr/local/share/prestium-localfox/user.js "$P/user.js"
 # distrust the eMudhra (emSign) roots built into Firefox
 [ -e "$P/cert9.db" ] || cp /usr/local/share/prestium-nssdb/cert9.db /usr/local/share/prestium-nssdb/key4.db "$P/"
-exec /opt/firefox/firefox --no-remote --name prestium-localfox --class PrestiumLocalFirefox --profile "$P" "file://$2"
+# files the broker copied for the file picker, older than its time limit (the broker removes them too)
+[ -d "$HOME/picked" ] && find "$HOME/picked" -mindepth 1 -maxdepth 1 -mmin +15 -exec rm -rf -- {} + || true
+
+rm -f "$BUS"
+dbus-daemon --config-file=/usr/local/share/prestium-localfox/bus.conf --address="unix:path=$BUS" \
+	--nofork --nopidfile --nosyslog &
+i=0; while [ ! -S "$BUS" ]; do i=$((i + 1)); [ $i -le 100 ] || { echo "prestium-localfox-start: no bus" >&2; exit 1; }; sleep 0.05; done
+/usr/bin/python3 -I /usr/local/lib/prestium/prestium-localweb-portal &
+# the service ends with the browser; systemd then stops the bus and the portal (its control group)
+exec $FF "file://$2"

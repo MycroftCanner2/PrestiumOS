@@ -6,7 +6,9 @@
 #   * the per-uid matrix: user, prestium-localweb, i2pd, Tor, The Lounge (both), DoH, clock, root, others,
 #     on loopback ports and to the network;
 #   * H1: uid 1000 with group prestium-localweb (what "sg prestium-localweb" gave) reaches none of the
-#     local pages (7070 7685 9000 9010); only the uid prestium-localweb does;
+#     local pages (7070 7071 7685 9000 9010); only the uid prestium-localweb does (7071 7685 9000 9010);
+#   * PRE-15: only the console filter's uid (prestium-i2pconsole) reaches the i2pd console (7070), and
+#     nothing else: not the network, not the other local pages; the local-only Firefox gets the filter;
 #   * M1: with i2pd's port open inbound, only the i2pd uid can answer on it (a user process bound to the
 #     port gets nothing out, TCP or UDP), and with the port file gone (i2pd stopped) nothing comes in;
 #   * L4: i2pd can't reach private (10.99.0.1) or reserved (240.0.0.1) addresses, Tor can't reach
@@ -38,11 +40,11 @@ cleanup(){ for n in $A $B $C; do ip netns pids $n 2>/dev/null | xargs -r kill 2>
 trap cleanup EXIT
 chmod 755 "$W"
 # uids (numbers in the rendered rules)
-U_USER=1000; U_I2PD=2000; U_TOR=2101; U_LOUNGE=2102; U_LOUNGE_TOR=2103; U_PTDNS=2104; U_HTP=2105; U_LW=2201; U_OTHER=2999
+U_USER=1000; U_I2PD=2000; U_TOR=2101; U_LOUNGE=2102; U_LOUNGE_TOR=2103; U_PTDNS=2104; U_HTP=2105; U_LW=2201; U_CP=2202; U_OTHER=2999
 render(){ # PORT-or-none OUT
   : > "$W/pt.conf"
   sed -e "s#\`/usr/local/lib/prestium/i2pd-port-get\`#\`echo $1\`#" -e "s#'/etc/ferm/prestium-tor-pt.conf'#'$W/pt.conf'#" \
-      -e "s/= debian-tor;/= $U_TOR;/;s/= prestium-localweb;/= $U_LW;/;s/= thelounge;/= $U_LOUNGE;/;s/= thelounge-tor;/= $U_LOUNGE_TOR;/" \
+      -e "s/= debian-tor;/= $U_TOR;/;s/= prestium-localweb;/= $U_LW;/;s/= prestium-i2pconsole;/= $U_CP;/;s/= thelounge;/= $U_LOUNGE;/;s/= thelounge-tor;/= $U_LOUNGE_TOR;/" \
       -e "s/= prestium-ptdns;/= $U_PTDNS;/;s/uid-owner prestium-htp/uid-owner $U_HTP/" "$I/etc/ferm/ferm.conf" > "$W/ferm.conf"
   ferm --noexec --lines "$W/ferm.conf" 2>"$W/ferm.err" | grep -v '^#' > "$W/rules.txt" || return 1
   # ferm prints the IPv4 tables first (filter, nat), then IPv6: split at the third *filter/*nat header
@@ -101,7 +103,7 @@ while True:
             d, a = k.fileobj.recvfrom(64); k.fileobj.sendto(b"reply", a)
 PY
 chmod 644 "$W/probe.py" "$W/listen.py"
-LO_PORTS="4444 4447 4450 4500 6668 7070 7685 9000 9010 9050 9051 17600 40000"
+LO_PORTS="4444 4447 4450 4500 6668 7070 7071 7685 9000 9010 9050 9051 17600 40000"
 start_listener(){ # ns uid args... ; waits for "ready"
   local ns=$1 u=$2; shift 2
   ip netns exec $ns setpriv --reuid $u --regid $u --clear-groups python3 "$W/listen.py" "$@" > "$W/l.$ns.$u.$$" 2>&1 &
@@ -134,7 +136,10 @@ row(){ # label uid gid groups "C-ports" (others in LO_PORTS blocked) "net-target
 NET="203.0.113.1:443"; LAN="10.99.0.1:443"; RES="240.0.0.1:443"
 row "user" $U_USER $U_USER "" "4444 4447 4450 9050 17600" "" "$NET $LAN $RES"
 row "user+group localweb (sg)" $U_USER $U_LW "$U_LW" "4444 4447 4450 9050 17600" "" "$NET $LAN"
-row "prestium-localweb" $U_LW $U_LW "" "7070 7685 9000 9010" "" "$NET $LAN"
+row "prestium-localweb" $U_LW $U_LW "" "7071 7685 9000 9010" "" "$NET $LAN"
+# 2.1.1 (PRE-15): the console only through its filter; only the filter's uid reaches the console itself
+row "prestium-i2pconsole (console filter)" $U_CP $U_CP "" "7070" "" "$NET $LAN"
+row "user+group i2pconsole" $U_USER $U_CP "$U_CP" "4444 4447 4450 9050 17600" "" "$NET $LAN"
 row "i2pd" $U_I2PD $U_I2PD "" "4500" "$NET" "$LAN $RES"
 row "tor" $U_TOR $U_TOR "" "17600 40000" "$NET $LAN" "$RES"
 row "thelounge" $U_LOUNGE $U_LOUNGE "" "6668" "" "$NET"

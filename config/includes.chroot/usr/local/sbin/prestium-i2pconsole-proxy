@@ -1,0 +1,259 @@
+#!/usr/bin/python3 -I
+"""Prestium 2.1.1 (PRE-15): filtering reverse proxy in front of the i2pd web console.
+
+  local-only Firefox (uid prestium-localweb) -> 127.0.0.1:7071 (this proxy, uid prestium-i2pconsole)
+                                              -> 127.0.0.1:7070 (i2pd's console, password protected)
+
+The firewall lets only this proxy's uid reach 7070 and only prestium-localweb reach 7071. The proxy signs
+in to the console with the per-boot password (/run/prestium/i2pd-console.pass, root:prestium-i2pconsole
+0640), so the browser never sees it, and it rewrites every page before the browser gets it, so the
+window (and any screenshot or screen share of it) doesn't show this computer's address.
+
+What is removed (derived from i2pd 3.0.0's daemon/HTTPServer.cpp; the labels can be translated, so the
+filter goes by markup and by the values themselves, never by English words):
+  * main page: the whole "Our external address" table (<table class="extaddr">: NTCP2/SSU2, v4/v6,
+    the published address and port, or "supported :port"), and the Router Ident (the router's hash:
+    anyone can look its RouterInfo up in the netDb, and that holds the address). Both are learned
+    from the main page and removed from every page they appear on.
+  * every page: this computer's own addresses (as learned above) wherever they appear; and on every
+    page but Transports, every IPv4 address that isn't loopback and every IPv6 address in brackets
+    or with "::". Transports lists the peers this router is connected to (other routers' public
+    addresses, never this one's): those stay, except an address learned as this computer's own.
+  * commands: "set_loglevel" is refused (debug and info logs record addresses, and Network Logs
+    shows them).
+Kept: network status (OK, Firewalled, Symmetric NAT: no address), router caps, version, traffic,
+tunnels ("me" stands for this router), the other commands (with i2pd's own tokens, which pass as they
+are), local destinations, SAM sessions, I2P tunnels (127.0.0.1 targets).
+
+Fail closed: GET and HEAD only; only text/html and text/plain answers; gzip/deflate are decoded, any
+other encoding is refused; a body that isn't UTF-8, is larger than 8 MB, or that the filter can't check
+(e.g. an "extaddr" table it can't find the end of) is never passed on: the browser gets an error page.
+Before any page but the main one, the proxy reads the main page itself (at most every 30 s) to learn
+the current address and router hash; if that fails, the page isn't shown either.
+"""
+import base64, html, http.client, os, re, sys, threading, time, zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
+
+def _test_env(name, default, _installed="/usr/local/sbin/prestium-i2pconsole-proxy"):
+    """Overrides for the test suite only; the installed copy ignores them."""
+    if os.path.realpath(__file__) == _installed:
+        return default
+    return os.environ.get(name, default)
+
+LISTEN_PORT = int(_test_env("PRESTIUM_CP_LISTEN", "7071"))
+UP_PORT = int(_test_env("PRESTIUM_CP_UPSTREAM", "7070"))
+PASS_FILE = _test_env("PRESTIUM_CP_PASS", "/run/prestium/i2pd-console.pass")
+MAX_BODY = 8 << 20
+OWN_TTL = 30
+PASS_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
+PATH_RE = re.compile(r"\A/[A-Za-z0-9/?=&%._~+,;:!*()-]{0,2000}\Z")
+HOST_OK = {"127.0.0.1:%d" % LISTEN_PORT, "localhost:%d" % LISTEN_PORT}
+BLOCKED_CMDS = {"set_loglevel"}
+REFRESH_RE = re.compile(r"\A\d{1,3}(; ?url=/[A-Za-z0-9?=&_.%-]{0,200})?\Z")
+HIDDEN = '<span class="prestium-hidden">[hidden by Prestium]</span>'
+
+EXTADDR_RE = re.compile(r'<table class="extaddr">.*?</table>', re.S)
+EXTADDR_HOST_RE = re.compile(r'<td[^>]*>\s*(\[[0-9A-Fa-f:.]+\]|\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*</td>')
+IDENT_RE = re.compile(r"(?<![A-Za-z0-9~-])[A-Za-z0-9~-]{43}=")
+IPV4_RE = re.compile(r"(?<![0-9.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])")
+IPV6_RE = re.compile(r"\[[0-9A-Fa-f:.]{2,45}\]|(?<![0-9A-Za-z:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){0,6}::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?(?![0-9A-Za-z:])")
+
+class Blocked(Exception):
+    """The page can't be shown safely."""
+
+_own = {"hosts": set(), "idents": set(), "time": 0.0}
+_own_lock = threading.Lock()
+
+def learn(text):
+    """This computer's addresses and router hash, from the main page (only the main page has them)."""
+    m = EXTADDR_RE.findall(text)
+    if text.count('class="extaddr"') != len(m):
+        raise Blocked("external address table not understood")
+    hosts = set()
+    for t in m:
+        for h, _port in EXTADDR_HOST_RE.findall(t):
+            hosts.add(h); hosts.add(h.strip("[]"))
+    i = text.find('id="slide-info"')
+    idents = set(IDENT_RE.findall(text[i:])) if i >= 0 else set()
+    with _own_lock:
+        _own["hosts"] |= {h for h in hosts if h}
+        _own["idents"] |= idents
+        _own["time"] = time.monotonic()
+
+def own():
+    with _own_lock:
+        return set(_own["hosts"]), set(_own["idents"]), _own["time"]
+
+def _v4(m):
+    a = [int(x) for x in m.groups()]
+    if any(x > 255 for x in a) or a[0] == 127 or a == [0, 0, 0, 0]:
+        return m.group(0)              # not an address, loopback, or "any"
+    return "[address hidden]"
+
+def redact(text, page, main):
+    """The page as the browser may see it. Raises Blocked when it can't be checked."""
+    hosts, idents, _ = own()
+    n = text.count('class="extaddr"')
+    text, k = EXTADDR_RE.subn('<table class="extaddr"><tbody><tr><td>' + HIDDEN + '</td></tr></tbody></table>', text)
+    if k != n:
+        raise Blocked("external address table not understood")
+    if main:
+        text = IDENT_RE.sub(HIDDEN, text)      # the main page's only router hash is this router's
+    for ident in idents:
+        text = text.replace(ident, HIDDEN)
+    for h in sorted(hosts, key=len, reverse=True):
+        text = re.sub(r"(?<![0-9A-Za-z.:])%s(?![0-9A-Za-z])" % re.escape(h), HIDDEN, text)
+    if page != "transports":
+        text = IPV4_RE.sub(_v4, text)
+        text = IPV6_RE.sub(lambda m: m.group(0) if m.group(0) in ("::", "[::1]", "::1") else "[address hidden]", text)
+    # last check: nothing this filter knows as this computer's own survived
+    for h in hosts:
+        if re.search(r"(?<![0-9A-Za-z.:])%s(?![0-9A-Za-z])" % re.escape(h), text):
+            raise Blocked("own address still present")
+    for ident in idents:
+        if ident in text:
+            raise Blocked("router hash still present")
+    return text
+
+def password():
+    try:
+        with open(PASS_FILE) as f:
+            pw = f.read(100).strip()
+    except OSError:
+        raise Blocked("the console password can't be read (is i2pd running?)")
+    if not PASS_RE.match(pw):
+        raise Blocked("the console password is invalid")
+    return pw
+
+def upstream(path):
+    """(status, headers dict lower-case, body bytes) from i2pd's console."""
+    auth = "Basic " + base64.b64encode(("i2pd:" + password()).encode()).decode()
+    c = http.client.HTTPConnection("127.0.0.1", UP_PORT, timeout=20)
+    try:
+        c.request("GET", path, headers={"Host": "127.0.0.1:%d" % UP_PORT, "Authorization": auth,
+                                         "Accept-Encoding": "identity", "User-Agent": "prestium-i2pconsole-proxy",
+                                         "Connection": "close"})
+        r = c.getresponse()
+        body = r.read(MAX_BODY + 1)          # http.client removes chunked framing
+        if len(body) > MAX_BODY:
+            raise Blocked("page too large")
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, body
+    except (OSError, http.client.HTTPException) as e:
+        raise Blocked("the console did not answer (%s)" % e.__class__.__name__)
+    finally:
+        c.close()
+
+def decode(headers, body):
+    enc = headers.get("content-encoding", "identity").strip().lower()
+    if enc in ("", "identity"):
+        data = body
+    elif enc in ("gzip", "x-gzip"):
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS); data = d.decompress(body, MAX_BODY + 1)
+        if d.unconsumed_tail or not d.eof: raise Blocked("compressed page too large or cut off")
+    elif enc == "deflate":
+        d = zlib.decompressobj(); data = d.decompress(body, MAX_BODY + 1)
+        if d.unconsumed_tail or not d.eof: raise Blocked("compressed page too large or cut off")
+    else:
+        raise Blocked("unknown content encoding")
+    if len(data) > MAX_BODY:
+        raise Blocked("page too large")
+    ctype = headers.get("content-type", "text/html").split(";")[0].strip().lower()
+    if ctype not in ("text/html", "text/plain"):
+        raise Blocked("content type %s is not shown" % ctype[:40])
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Blocked("page is not UTF-8")
+
+def refresh_own():
+    if time.monotonic() - own()[2] < OWN_TTL:
+        return
+    st, hd, body = upstream("/")
+    if st != 200:
+        raise Blocked("the console's main page could not be read (status %d)" % st)
+    learn(decode(hd, body))
+
+def error_page(msg):
+    return ('<!doctype html><meta charset="utf-8"><title>I2P Router Console</title>'
+            '<body style="font-family:sans-serif"><h2>This console page was not shown</h2><p>%s</p>'
+            '<p>Prestium shows the i2pd console only through a filter that removes this computer\'s '
+            'address. <a href="/">Main page</a></p>' % html.escape(msg))
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    server_version = "prestium-i2pconsole-proxy"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        pass                                   # no request lines (URLs) in the journal
+
+    def reply(self, code, text, refresh=None, head=False):
+        data = text.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if refresh:
+            self.send_header("Refresh", refresh)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if not head:
+            self.wfile.write(data)
+
+    def handle_req(self, head):
+        try:
+            if self.headers.get("Host", "") not in HOST_OK:
+                return self.reply(403, error_page("wrong host name"), head=head)
+            path = self.path
+            if not PATH_RE.match(path) or "@" in path or "//" in path:
+                return self.reply(400, error_page("invalid address"), head=head)
+            q = parse_qs(urlsplit(path).query)
+            page = (q.get("page") or [""])[0]
+            cmd = (q.get("cmd") or [""])[0]
+            if cmd in BLOCKED_CMDS:
+                return self.reply(403, error_page("Prestium doesn't let the console change the log level "
+                                                  "(detailed logs record addresses)."), head=head)
+            main = not page and not cmd
+            if not main:
+                refresh_own()
+            st, hd, body = upstream(path)
+            if st == 401:
+                raise Blocked("i2pd did not accept the console password (it changes when i2pd restarts; reload)")
+            text = decode(hd, body)
+            if main and st == 200:
+                learn(text)
+            text = redact(text, page, main)
+            rf = hd.get("refresh")
+            self.reply(st if st in (200, 400, 403, 404) else 502, text,
+                       refresh=rf if rf and REFRESH_RE.match(rf.strip()) else None, head=head)
+        except Blocked as e:
+            self.reply(502, error_page(str(e)), head=head)
+        except Exception as e:                 # anything unexpected: never the unfiltered page
+            self.reply(502, error_page("internal filter error (%s)" % e.__class__.__name__), head=head)
+
+    def do_GET(self):
+        self.handle_req(False)
+
+    def do_HEAD(self):
+        self.handle_req(True)
+
+    def refuse(self):
+        self.reply(405, error_page("method not allowed"))
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_CONNECT = do_TRACE = refuse
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 16
+
+def main():
+    srv = Server(("127.0.0.1", LISTEN_PORT), Handler)
+    srv.timeout = 30
+    srv.serve_forever()
+
+if __name__ == "__main__":
+    main()
