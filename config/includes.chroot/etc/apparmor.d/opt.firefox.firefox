@@ -59,8 +59,9 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   /usr/local/share/prestium-nssdb/** r,
   /{usr/,}bin/{sh,dash,bash,uname,expr,dirname,basename} rix,
 
-  # 2.1.1 (PRE-13 H1): its own home, /var/lib/prestium-localweb (0700): profiles/<page> (see
-  # /usr/local/lib/prestium/prestium-localfox-start), the broker's one-off pages in launch/, caches
+  # 2.1.1 (PRE-13 H1): its own home, /var/lib/prestium-localweb (0700): profiles/main (2.1.2 PRE-15: one
+  # profile for every page; see /usr/local/lib/prestium/prestium-localfox-start), the broker's one-off
+  # pages in launch/, the file picker's picked/, caches
   owner @{lw}/ r,
   owner @{lw}/** rwk,
   deny @{lw}/**.so m,
