@@ -58,7 +58,7 @@ check('user_pref("alerts.useSystemBackend", false);' in uj and 'user_pref("widge
       and '"http://127.0.0.1:7071/"' in uj and "7070" not in uj, "user.js: Firefox's own notification windows, the portal picker, the filter")
 check("7070" not in "\n".join(l for l in src.splitlines() if not l.strip().startswith("#")).replace("7070/7685", ""),
       "broker: never sends the browser to the console itself (7070)")
-check('"--wait", "-p", "RuntimeMaxSec=60"' in src and '"RuntimeDirectory=" + LOCALWEB_UNIT' in src
+check('"--wait", "-p", "RuntimeMaxSec=%d" % LOCALWEB_OPEN_MAX' in src and '"RuntimeDirectory=" + LOCALWEB_UNIT' in src
       and 'LOCALWEB_UNIT + ".service", LOCALWEB_UNIT + "-*.service"' in src.replace("\n", " ").replace("                                      ", ""),
       "broker: one browser service, short ones for new tabs, both stopped with the session")
 
@@ -163,6 +163,70 @@ check(s.localweb("evil").startswith("error unknown page") and s.localweb("consol
 os.unlink(s.lw_apps)
 check(s.localweb("console").startswith("error the local-only browser has no Wayland socket"), "no socket -> error")
 open(s.lw_apps, "w").close()
+
+# ---------------------------------------------------------------- 2.1.2: the systemd path, with a stand-in runner
+# TOR_RUNNER is systemd-run on the system; here a stand-in that records each transient service and
+# plays systemd: the browser's unit "prestium-localfox" exists once started (systemctl is-active, also a
+# stand-in), a second unit of that name is refused like systemd-run does.
+SR = os.path.join(T, "sr"); os.makedirs(SR)
+open(os.path.join(SR, "systemd-run"), "w").write("""#!/bin/sh
+unit=; prev=; for a in "$@"; do [ "$prev" = --unit ] && unit=$a; prev=$a; done
+printf '%%s\\n' "$*" >> %(d)s/runs
+case "$unit" in
+  prestium-localfox)
+    if [ -e %(d)s/busy ] && [ "$(cat %(d)s/busy)" -gt 0 ]; then echo $(( $(cat %(d)s/busy) - 1 )) > %(d)s/busy
+      echo "Failed to start transient service unit: Unit prestium-localfox.service was already loaded or has a fragment file." >&2; exit 1; fi
+    [ -e %(d)s/active ] && { echo "Failed to start transient service unit: Unit prestium-localfox.service already exists." >&2; exit 1; }
+    [ -e %(d)s/fail ] && { echo "Failed to start transient service unit: Access denied" >&2; exit 1; }
+    sleep 0.4; : > %(d)s/active; echo start >> %(d)s/log ;;
+  prestium-localfox-open-*) echo "open $unit" >> %(d)s/log ;;
+  *) echo "unexpected unit $unit" >> %(d)s/log; exit 1 ;;
+esac
+exit 0
+""" % {"d": SR})
+open(os.path.join(SR, "systemctl"), "w").write('#!/bin/sh\n[ "$1 $2 $3" = "is-active --quiet prestium-localfox.service" ] && [ -e %s/active ]\n' % SR)
+os.chmod(os.path.join(SR, "systemd-run"), 0o755); os.chmod(os.path.join(SR, "systemctl"), 0o755)
+old_path = os.environ["PATH"]; os.environ["PATH"] = SR + ":" + old_path
+g["TOR_RUNNER"] = os.path.join(SR, "systemd-run")
+def srlog():
+    try: return open(os.path.join(SR, "log")).read().splitlines()
+    except FileNotFoundError: return []
+def runs():
+    try: return open(os.path.join(SR, "runs")).read().splitlines()
+    except FileNotFoundError: return []
+res = []
+ths = [threading.Thread(target=lambda: res.append(s.localweb("console"))) for _ in range(3)]
+[t.start() for t in ths]; [t.join(30) for t in ths]
+lg = srlog()
+check(sorted(res) == ["ok new tab", "ok new tab", "ok opened"] and lg.count("start") == 1 and len([l for l in lg if l.startswith("open ")]) == 2,
+      "three first requests at once: one browser started, the other two become tabs (%s, %s)" % (res, lg))
+units = [l.split()[1] for l in lg if l.startswith("open ")]
+check(len(set(units)) == len(units), "each new tab has a unit name of its own (%s)" % units)
+rs = runs()
+st = [r for r in rs if "--unit prestium-localfox " in r]
+op = [r for r in rs if "--unit prestium-localfox-open-" in r]
+check(st and all("RuntimeDirectory=prestium-localfox" in r and "--wait" not in r and r.endswith(" start " + r.split()[-1]) for r in st)
+      and op and all("--wait" in r and "RuntimeMaxSec=%d" % g["LOCALWEB_OPEN_MAX"] in r and " open " in r for r in op),
+      "the browser's unit (runtime directory, no --wait) and the tabs' units (--wait, RuntimeMaxSec)")
+check(all("User=%s" % me.pw_name in r and "ProtectHome=yes" in r and "PrivateTmp=yes" in r for r in rs), "every unit: the browser's user, ProtectHome, PrivateTmp")
+# the browser just closed and its unit is still going away: the start is tried again until it works
+for f in ("active", "log", "runs"):
+    try: os.unlink(os.path.join(SR, f))
+    except FileNotFoundError: pass
+open(os.path.join(SR, "busy"), "w").write("2")
+r = s.localweb("console")
+check(r == "ok opened" and srlog() == ["start"] and len(runs()) == 3, "a unit still going away: start tried again, then the browser starts (%s, %s)" % (r, srlog()))
+os.unlink(os.path.join(SR, "active")); open(os.path.join(SR, "fail"), "w").close()
+check(s.localweb("console") == "error the local-only Firefox did not start", "another systemd-run error: reported, not retried")
+os.unlink(os.path.join(SR, "fail"))
+# timeouts, longest last: the start script's wait < the tab unit's RuntimeMaxSec < the broker's wait < prestium-wl's
+stsrc = open(os.path.join(I, "usr/local/lib/prestium/prestium-localfox-start")).read()
+ow = int(re.search(r"^OPEN_WAIT=(\d+)$", stsrc, re.M).group(1))
+wl = open(os.path.join(I, "usr/local/bin/prestium-wl")).read()
+check(ow < g["LOCALWEB_OPEN_MAX"] < g["LOCALWEB_RUN_TIMEOUT"] and 'else 240 if sys.argv[1] == "localweb" else 60' in wl
+      and 15 + 2 * g["LOCALWEB_RUN_TIMEOUT"] < 240,
+      "timeouts in order: start script %d s < tab unit %d s < broker %d s < prestium-wl 240 s" % (ow, g["LOCALWEB_OPEN_MAX"], g["LOCALWEB_RUN_TIMEOUT"]))
+g["TOR_RUNNER"] = ""; os.environ["PATH"] = old_path
 
 # torrent-add
 open(URL, "w").write("http://127.0.0.1:7685/AbCdEf0123_-xyz/\n")

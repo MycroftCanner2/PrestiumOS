@@ -122,6 +122,13 @@ TORRENT_ADD = _test_env("PRESTIUM_WL_TORRENT_ADD", "/usr/local/lib/prestium/pres
 # 2.1.1 (PRE-15): one service for the browser, one short one per extra tab
 LOCALWEB_UNIT = "prestium-localfox"
 LOCALWEB_RUNTIME = "/run/" + LOCALWEB_UNIT
+# 2.1.2: timeouts of a page request, longest last: the start script's "open" waits at most 45 s for a
+# browser that is still starting (OPEN_WAIT there), its transient service may run LOCALWEB_OPEN_MAX s,
+# the broker waits LOCALWEB_RUN_TIMEOUT s for systemd-run, and prestium-wl waits 120 s for the broker.
+LOCALWEB_OPEN_MAX = 60
+LOCALWEB_RUN_TIMEOUT = 90
+# one start decision at a time: two first requests at once start one browser (the second opens a tab)
+LOCALWEB_START_LOCK = threading.Lock()
 LOCALWEB_DOWNLOADS = _test_env("PRESTIUM_WL_LOCALWEB_DOWNLOADS", "/var/lib/prestium-localweb-downloads")
 THEME_ROOT = _test_env("PRESTIUM_WL_THEME_ROOT", "/usr/share")
 TORRENTS_URL = _test_env("PRESTIUM_WL_TORRENTS_URL", "/run/prestium-torrents/url")
@@ -930,9 +937,6 @@ class Session:
             return url
         if not LOCALWEB_URL_RE.match(url):
             return "error invalid page address"
-        # 2.1.1 (PRE-15): one browser; a running one gets the page as a new tab
-        running = bool(TOR_RUNNER) and subprocess.run(["systemctl", "is-active", "--quiet",
-                                                        LOCALWEB_UNIT + ".service"]).returncode == 0
         # one-off page in prestium-localweb's own 0700 directory: the secret is never in a command line
         d = os.path.join(LOCALWEB_HOME, "launch")
         name = secrets.token_hex(16) + ".html"
@@ -953,34 +957,72 @@ class Session:
                # gives the browser a private bus of its own; no accessibility
                "MOZ_DISABLE_WAYLAND_PROXY": "1", "DBUS_SESSION_BUS_ADDRESS": "disabled:",
                "NO_AT_BRIDGE": "1", "GTK_A11Y": "none", "PRESTIUM_LW_SESSION_UID": str(self.uid)}
-        if not running:
-            env.update(self.look())
-        mode = "open" if running else "start"
-        argv = [LOCALFOX_START, mode, path]
-        if TOR_RUNNER:
-            unit = LOCALWEB_UNIT + ("-open-%d" % time.time_ns() if running else "")
-            props = ["-p", "RuntimeDirectory=" + LOCALWEB_UNIT, "-p", "RuntimeDirectoryMode=0700"] if not running \
-                else ["--wait", "-p", "RuntimeMaxSec=60"]
-            argv = [TOR_RUNNER, "--quiet", "--collect", "--service-type=exec", "--unit", unit,
-                    "-p", "Description=Prestium: local-only Firefox" + (" (new tab)" if running else ""),
-                    "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER] + props + \
-                   ["-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "UMask=0027",
-                    "-p", "WorkingDirectory=" + lw.pw_dir] + \
-                   ["--setenv=%s=%s" % kv for kv in sorted(env.items())] + ["--"] + argv
-            try:
-                r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
-            except subprocess.TimeoutExpired:
-                return "error the local-only Firefox did not answer"
-            if r.returncode != 0:
-                log("uid %d: local-only Firefox (%s, %s) failed: %s" % (self.uid, page, mode, printable(r.stderr, 300)), crit=True)
-                return "error the local-only Firefox did not start" if not running else "error the local-only Firefox did not open the page"
-        else:   # tests
-            subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        if not TOR_RUNNER:      # tests: run the start script directly
+            subprocess.Popen([LOCALFOX_START, "start", path], env=dict(env, **self.look()), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return self._localweb_done(page, False)
+        # 2.1.1 (PRE-15): one browser; a running one gets the page as a new tab. 2.1.2: the decision and
+        # the start are made under one lock, so two first requests at once can't both try to create the
+        # unit; a request while the browser is still starting becomes a new tab, and the start script
+        # waits for the browser there. A unit that is still going away (the browser just closed) is
+        # waited for and started again.
+        with LOCALWEB_START_LOCK:
+            deadline = time.monotonic() + 15
+            while True:
+                if self._localweb_active():
+                    running = True
+                    break
+                r = self._localweb_run(lw, page, path, env, start=True)
+                if r is None:
+                    return "error the local-only Firefox did not answer"
+                if r.returncode == 0:
+                    return self._localweb_done(page, False)
+                if time.monotonic() > deadline or not re.search(r"already (exists|loaded)|has a fragment", r.stderr or ""):
+                    log("uid %d: local-only Firefox (%s, start) failed: %s" % (self.uid, page, printable(r.stderr, 300)), crit=True)
+                    return "error the local-only Firefox did not start"
+                time.sleep(0.5)
+        r = self._localweb_run(lw, page, path, env, start=False)
+        if r is None:
+            return "error the local-only Firefox did not answer"
+        if r.returncode != 0:
+            log("uid %d: local-only Firefox (%s, open) failed: %s" % (self.uid, page, printable(r.stderr, 300)), crit=True)
+            return "error the local-only Firefox did not open the page"
+        return self._localweb_done(page, True)
+
+    def _localweb_active(self):
+        try:
+            return subprocess.run(["systemctl", "is-active", "--quiet", LOCALWEB_UNIT + ".service"],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _localweb_run(self, lw, page, path, env, start):
+        """The browser (start) or a new tab in it (open), as a transient service through TOR_RUNNER.
+        None if systemd-run doesn't come back in time."""
+        if start:
+            env = dict(env, **self.look())
+            unit = LOCALWEB_UNIT
+            props = ["-p", "RuntimeDirectory=" + LOCALWEB_UNIT, "-p", "RuntimeDirectoryMode=0700"]
+        else:
+            # unique per request (several tabs at once)
+            unit = "%s-open-%d-%s" % (LOCALWEB_UNIT, time.time_ns(), secrets.token_hex(3))
+            props = ["--wait", "-p", "RuntimeMaxSec=%d" % LOCALWEB_OPEN_MAX]
+        argv = [TOR_RUNNER, "--quiet", "--collect", "--service-type=exec", "--unit", unit,
+                "-p", "Description=Prestium: local-only Firefox" + ("" if start else " (new tab)"),
+                "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER] + props + \
+               ["-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "UMask=0027",
+                "-p", "WorkingDirectory=" + lw.pw_dir] + \
+               ["--setenv=%s=%s" % kv for kv in sorted(env.items())] + ["--", LOCALFOX_START, "start" if start else "open", path]
+        try:
+            return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LOCALWEB_RUN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def _localweb_done(self, page, tab):
         global localweb_owner
         localweb_owner = self.uid
-        log("uid %d: local-only Firefox: %s (%s)" % (self.uid, "new tab" if running else "opened", page))
-        return "ok new tab" if running else "ok opened"
+        log("uid %d: local-only Firefox: %s (%s)" % (self.uid, "new tab" if tab else "opened", page))
+        return "ok new tab" if tab else "ok opened"
 
     def torrent_add(self, raw, pid=0):
         """Add a magnet link or a .torrent file (read as the user) to I2P Torrents, after the person at
