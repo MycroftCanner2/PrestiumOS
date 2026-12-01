@@ -1,5 +1,6 @@
 #!/bin/sh
-# Prestium 2.1 quick_qubes (VM / Qubes OS guest) live-build configuration (Debian 13 "trixie", amd64).
+# Prestium quick_qubes (VM / Qubes OS guest) live-build configuration (Debian 13 "trixie", amd64); the
+# version is hook 0400's VERSION and the image name below (tests/test_version.sh checks they agree).
 # Run "lb config" (or ./build.sh) from the top of the repository; this file is the source of truth
 # for the generated config/{bootstrap,chroot,binary,common,source} files.
 set -e

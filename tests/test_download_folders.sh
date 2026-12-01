@@ -186,9 +186,9 @@ echo "== prestium-localfox: its own home and download folder, nothing in /home"
 run opt.firefox.firefox <<EOT
 allow prestium-localfox /var/lib/prestium-localweb-downloads/f.pdf rw
 deny prestium-localfox /var/lib/prestium-localweb-downloads/sub/f.pdf w
-allow prestium-localfox /var/lib/prestium-localweb/profiles/console/prefs.js rw
+allow prestium-localfox /var/lib/prestium-localweb/profiles/main/prefs.js rw
 allow prestium-localfox /var/lib/prestium-localweb/launch/0123.html r
-deny prestium-localfox /var/lib/prestium-localweb/profiles/console/x.so m
+deny prestium-localfox /var/lib/prestium-localweb/profiles/main/x.so m
 deny prestium-localfox $H/Downloads/f.pdf rw
 deny prestium-localfox "$H/I2P Browser/f.torrent" r
 deny prestium-localfox $H/Torrents/f.torrent r

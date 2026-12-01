@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prestium 2.1: boot menu labels ("Prestium 2.1" instead of live-build's "Live system (amd64)").
+# Prestium 2.1: boot menu labels ("Prestium VERSION", e.g. "Prestium 2.1.2", instead of live-build's "Live system (amd64)").
 # The version comes from the image's os-release (hook 0400 writes VERSION_ID), so a bump can't leave stale
 # labels; the bootloader templates say @PRESTIUM_VERSION@.
 V=$(. ../chroot/etc/os-release 2>/dev/null && printf %s "$VERSION_ID")
