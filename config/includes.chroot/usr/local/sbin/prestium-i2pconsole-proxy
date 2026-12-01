@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Prestium 2.1.1 (PRE-15): filtering reverse proxy in front of the i2pd web console.
+"""Prestium 2.1.2 (PRE-15): filtering reverse proxy in front of the i2pd web console.
 
   local-only Firefox (uid prestium-localweb) -> 127.0.0.1:7071 (this proxy, uid prestium-i2pconsole)
                                               -> 127.0.0.1:7070 (i2pd's console, password protected)
@@ -15,10 +15,13 @@ filter goes by markup and by the values themselves, never by English words):
     the published address and port, or "supported :port"), and the Router Ident (the router's hash:
     anyone can look its RouterInfo up in the netDb, and that holds the address). Both are learned
     from the main page and removed from every page they appear on.
-  * every page: this computer's own addresses (as learned above) wherever they appear; and on every
-    page but Transports, every IPv4 address that isn't loopback and every IPv6 address in brackets
-    or with "::". Transports lists the peers this router is connected to (other routers' public
-    addresses, never this one's): those stay, except an address learned as this computer's own.
+  * every page: this computer's own addresses (as learned above) wherever they appear, IPv6 in any
+    written form; and on every page but Transports, every IPv4 address that isn't loopback (a dotted
+    number right after "version"/"v" is left alone) and every valid IPv6 address that isn't ::1 or ::,
+    in any written form (in brackets, compressed, in full, with an IPv4 tail or a zone id; an
+    invalid bracketed one with two colons is hidden too). Transports lists the peers this router is
+    connected to (other routers' public addresses, never this one's): those stay, except an address
+    learned as this computer's own.
   * commands: "set_loglevel" is refused (debug and info logs record addresses, and Network Logs
     shows them).
 Kept: network status (OK, Firewalled, Symmetric NAT: no address), router caps, version, traffic,
@@ -31,7 +34,7 @@ other encoding is refused; a body that isn't UTF-8, is larger than 8 MB, or that
 Before any page but the main one, the proxy reads the main page itself (at most every 30 s) to learn
 the current address and router hash; if that fails, the page isn't shown either.
 """
-import base64, html, http.client, os, re, sys, threading, time, zlib
+import base64, html, http.client, ipaddress, os, re, socketserver, sys, threading, time, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
@@ -56,8 +59,16 @@ HIDDEN = '<span class="prestium-hidden">[hidden by Prestium]</span>'
 EXTADDR_RE = re.compile(r'<table class="extaddr">.*?</table>', re.S)
 EXTADDR_HOST_RE = re.compile(r'<td[^>]*>\s*(\[[0-9A-Fa-f:.]+\]|\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})\s*</td>')
 IDENT_RE = re.compile(r"(?<![A-Za-z0-9~-])[A-Za-z0-9~-]{43}=")
-IPV4_RE = re.compile(r"(?<![0-9.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9])")
-IPV6_RE = re.compile(r"\[[0-9A-Fa-f:.]{2,45}\]|(?<![0-9A-Za-z:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){0,6}::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6})?(?![0-9A-Za-z:])")
+IPV4_RE = re.compile(r"(?<![0-9.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9]|\.[0-9])")
+# 2.1.2: IPv6 in any written form: in brackets (with or without a port after them), compressed or written
+# out in full, with an IPv4 tail (::ffff:203.0.113.7) or a zone id (%eth0). Candidates are checked with
+# Python's ipaddress; one that isn't valid as it stands is checked again without a last ":group" (an
+# address with ":port" after it, no brackets).
+IPV6_BRACKET_RE = re.compile(r"\[([0-9A-Za-z:.%_~-]{2,80})\]")
+IPV6_RE = re.compile(r"(?<![0-9A-Za-z:.%])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,5}){2,8}"
+                     r"(?:(?<=:)\d{1,3}(?:\.\d{1,3}){3})?(?:%[0-9A-Za-z._~-]{1,32})?(?![0-9A-Za-z:]|\.[0-9])")
+VERSION_BEFORE_RE = re.compile(r"(?i)(?:\bversion|\bver\.?|\bv)\s*:?\s*$")
+
 
 class Blocked(Exception):
     """The page can't be shown safely."""
@@ -85,11 +96,55 @@ def own():
     with _own_lock:
         return set(_own["hosts"]), set(_own["idents"]), _own["time"]
 
-def _v4(m):
+def _v6addr(tok):
+    """The IPv6 address a candidate stands for, or None. A zone id is dropped; an invalid candidate is
+    tried once more without its last ":group" (a port)."""
+    core = tok.split("%", 1)[0]
+    for c in (core, core.rsplit(":", 1)[0] if core.count(":") > 2 else None):
+        if c:
+            try:
+                return ipaddress.IPv6Address(c)
+            except ValueError:
+                pass
+    return None
+
+def _v6_keep(a):
+    return a is not None and (a.is_loopback or a.is_unspecified)
+
+def _v6_bracket(m, own6, every):
+    a = _v6addr(m.group(1))
+    if a is None:
+        # not valid: hidden anyway when it looks like an IPv6 address (fail toward hiding)
+        return "[address hidden]" if every and m.group(1).count(":") >= 2 else m.group(0)
+    if _v6_keep(a):
+        return m.group(0)
+    return "[address hidden]" if every or a in own6 or (a.ipv4_mapped and str(a.ipv4_mapped) in own6) else m.group(0)
+
+def _v6_bare(m, own6, every):
+    a = _v6addr(m.group(0))
+    if a is None or _v6_keep(a):
+        return m.group(0)
+    return "[address hidden]" if every or a in own6 or (a.ipv4_mapped and str(a.ipv4_mapped) in own6) else m.group(0)
+
+def _v4(m, text):
     a = [int(x) for x in m.groups()]
     if any(x > 255 for x in a) or a[0] == 127 or a == [0, 0, 0, 0]:
         return m.group(0)              # not an address, loopback, or "any"
+    # a version number ("Version: 3.0.0.1", "v1.2.3.4") isn't an address; anything else is hidden
+    before = re.sub(r"<[^>]{0,200}>", "", text[max(0, m.start() - 60):m.start()])
+    if VERSION_BEFORE_RE.search(before):
+        return m.group(0)
     return "[address hidden]"
+
+def _own6(hosts):
+    out = set()
+    for h in hosts:
+        try:
+            out.add(ipaddress.IPv6Address(h.split("%", 1)[0]))
+        except ValueError:
+            if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", h):
+                out.add(h)                # an IPv4 address, to catch it in ::ffff:a.b.c.d
+    return out
 
 def redact(text, page, main):
     """The page as the browser may see it. Raises Blocked when it can't be checked."""
@@ -104,12 +159,20 @@ def redact(text, page, main):
         text = text.replace(ident, HIDDEN)
     for h in sorted(hosts, key=len, reverse=True):
         text = re.sub(r"(?<![0-9A-Za-z.:])%s(?![0-9A-Za-z])" % re.escape(h), HIDDEN, text)
-    if page != "transports":
-        text = IPV4_RE.sub(_v4, text)
-        text = IPV6_RE.sub(lambda m: m.group(0) if m.group(0) in ("::", "[::1]", "::1") else "[address hidden]", text)
-    # last check: nothing this filter knows as this computer's own survived
+    # IPv6 (every written form) before IPv4, so an IPv4 tail goes with its address; on Transports only
+    # this computer's own addresses, in whatever form, on every other page every address
+    own6, every = _own6(hosts), page != "transports"
+    text = IPV6_BRACKET_RE.sub(lambda m: _v6_bracket(m, own6, every), text)
+    text = IPV6_RE.sub(lambda m: _v6_bare(m, own6, every), text)
+    if every:
+        text = IPV4_RE.sub(lambda m: _v4(m, text), text)
+    # last check: nothing this filter knows as this computer's own survived, in any written form
     for h in hosts:
         if re.search(r"(?<![0-9A-Za-z.:])%s(?![0-9A-Za-z])" % re.escape(h), text):
+            raise Blocked("own address still present")
+    for m in list(IPV6_BRACKET_RE.finditer(text)) + list(IPV6_RE.finditer(text)):
+        a = _v6addr(m.group(1) if m.re is IPV6_BRACKET_RE else m.group(0))
+        if a is not None and (a in own6 or (a.ipv4_mapped and str(a.ipv4_mapped) in own6)):
             raise Blocked("own address still present")
     for ident in idents:
         if ident in text:
@@ -249,6 +312,14 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 16
+
+    def server_bind(self):
+        # HTTPServer.server_bind looks the listening address up with socket.getfqdn() (a reverse
+        # lookup: /etc/resolv.conf, nscd's socket), which the AppArmor profile doesn't allow and
+        # nothing here needs: the name only goes into CGI variables. Bind and use the address itself.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = host, port
 
 def main():
     srv = Server(("127.0.0.1", LISTEN_PORT), Handler)

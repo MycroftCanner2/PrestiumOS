@@ -1,12 +1,17 @@
-# Prestium 2.1.1 (PRE-15): the i2pd console's filtering proxy, ENFORCED. It listens on 127.0.0.1:7071,
+# Prestium 2.1.2 (PRE-15): the i2pd console's filtering proxy, ENFORCED. It listens on 127.0.0.1:7071,
 # connects to 127.0.0.1:7070 (ferm limits both to loopback and to its uid), reads the console password
 # and nothing else of the system's. IPv4 TCP only. Attached by path (the script).
 abi <abi/4.0>,
 include <tunables/global>
 
-profile prestium_i2pconsole_proxy /usr/local/sbin/prestium-i2pconsole-proxy {
+profile prestium_i2pconsole_proxy /usr/local/sbin/prestium-i2pconsole-proxy flags=(attach_disconnected) {
   include <abstractions/base>
   include <abstractions/python>
+  # 2.1.2: the files getaddrinfo and the user/group lookups read (passwd, group, hosts, gai.conf,
+  # nsswitch.conf, resolv.conf ...), read-only, like onion-grater's nameservice. The proxy itself no
+  # longer resolves its own name (no getfqdn at bind); with "deny network inet dgram" no DNS query
+  # could leave anyway.
+  include <abstractions/nameservice-strict>
 
   network inet stream,
   network unix dgram,
@@ -20,8 +25,12 @@ profile prestium_i2pconsole_proxy /usr/local/sbin/prestium-i2pconsole-proxy {
   /usr/local/sbin/prestium-i2pconsole-proxy r,
   /usr/bin/python3* mrix,
   /run/prestium/i2pd-console.pass r,
-  # numeric addresses only, but getaddrinfo still reads these
+  # numeric addresses only, but getaddrinfo still reads these (also in nameservice-strict)
   /etc/{gai.conf,host.conf,hosts,nsswitch.conf,passwd,group} r,
+  # Python's start-up looks for a virtual environment and ._pth files next to the interpreter; none
+  # exist, refused without a log entry (Python treats that as "not there")
+  deny /usr/{,bin/}pyvenv.cfg r,
+  deny /usr/bin/{pybuilddir.txt,python3*._pth} r,
   @{PROC}/@{pid}/fd/ r,
   @{PROC}/sys/kernel/random/* r,
   /dev/log w,
