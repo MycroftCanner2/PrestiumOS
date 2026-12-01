@@ -82,6 +82,18 @@ features.
   the Wayland broker and is confirmed in a dialog only the person at the screen can answer, as for the
   I2P settings, so another program can't move Tor onto its own bridge or stop it; sudo allows only
   reading the status.
+- **Tor Monitor (Nyx)** reaches Tor only through Prestium's control-port filter, onion-grater, with a
+  profile of its own, made from what Nyx 2.1 and stem actually send. It shows bandwidth graphs,
+  circuits (with their relays), Tor's connections to relays, Tor's log and STREAM events in the log
+  panel, the configuration and the torrc, and `n` asks for a new identity. What it can't see: Tor's
+  guess of your public address, the relay fingerprint, the whole torrc as text, your entry guards
+  list, onion services, bridge lines and other secret options (bridges, proxies and their passwords,
+  your own addresses, onion service directories); STREAM events and circuits come without the
+  destination host (it reads `[scrubbed]:PORT`) and without Tor Browser's per-site isolation names.
+  It can't change Tor: no settings, no saving or reloading the torrc, no other signals, no onion
+  services. Any program of yours could start Nyx and read its screen, which is why the profile stays
+  this narrow. (Your bridge lines are also in `/etc/tor/torrc.d/50-prestium-assistant.conf`, which
+  the Tor Connection Assistant reads to show you your bridges.)
 - **Time over Tor:** the clock is set from three pools of onion web servers (on Kicksecure's sdwdate
   design: median of three, Tor consensus check, never before the build date), re-synced at random
   intervals, and moved by a random offset at boot. No NTP and no clearnet time sources.

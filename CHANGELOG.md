@@ -10,7 +10,7 @@ order the work was done in.
 
 Findings F-08 and F-09 concern only the quick_qubes branch and are listed in its changelog.
 F-17 to F-24 come from the December 2026 audit of the firewall and of real-IP leaks (Tails as the
-baseline).
+baseline); F-25 follows up F-22.
 
 ### Security
 - **Confined applications no longer reach the session bus, the system bus or the Wayland broker
@@ -222,7 +222,9 @@ baseline).
   traffic, process, uptime, consensus and descriptors, circuits, exit policy, accounting, listeners;
   BW, CIRC, ORCONN, NEWCONSENSUS, NEWDESC, NS, STATUS_CLIENT/GENERAL and the log levels) and nothing
   else; Nyx shows the rest empty. Not yet tried with Nyx on a booted ISO. Test:
-  `tests/test_onion_grater_nyx.py`.
+  `tests/test_onion_grater_nyx.py`. (F-25 replaces this list with a profile of its own; the CIRC events
+  and the circuit-status answer this list let through still carried Tor Browser's per-site isolation
+  names and onion addresses.)
 
 - **i2pd and Tor can't send to private, link-local or multicast addresses (F-23).** i2pd may no
   longer send to 0/8, 10/8, 169.254/16, 172.16/12, 192.168/16, 224/4 and 240/4 (I2P peers publish
@@ -242,6 +244,37 @@ baseline).
   Not covered there: packets without a socket (nft's `skuid !=` does not match them, xt_owner's
   `! --uid-owner` does), the Snowflake include, and the early drop-all where legacy iptables has no
   owner match (SKIP).
+
+- **Nyx gets a control-port profile of its own (F-25).** onion-grater's `nyx` profile is now derived
+  from what Nyx 2.1.0 and stem 1.8 send (their source, and Nyx 2.1.0 run against the filter and a
+  stand-in Tor), and documented item by item in the filter. What works: the header, bandwidth graphs
+  and accounting, circuits with their relays, the connections page (Nyx reads Tor's connections from
+  `/proc/net/tcp` itself and asks the filter only about relays), Tor's log events, STREAM events in the
+  log panel again, the configuration page (GETCONF of every option Tor 0.4.9 has, but the hidden ones
+  below; it now stays current, because CONF_CHANGED events pass), the torrc page, and `n` (NEWNYM).
+  What stays refused: GETINFO `address`, `fingerprint`, `config-text`, `entry-guards`, `stream-status`,
+  `onions/*`, `hs/*`, `status/clients-seen`; GETCONF of bridge lines and their secrets, upstream proxies
+  and their credentials, this computer's own addresses, relay identity, onion service and client-auth
+  directories, `MapAddress`, pluggable-transport server settings and the internal `__` options (Nyx shows
+  them blank); STATUS_SERVER, ADDRMAP, GUARD, HS_DESC and CLIENTS_SEEN events; every signal but NEWNYM
+  (CLEARDNSCACHE, which F-22 allowed and Nyx never sends, is gone; Nyx's "reload torrc" gets an error);
+  and every command that changes Tor (SETCONF, RESETCONF, SAVECONF, LOADCONF, TAKEOWNERSHIP, DROPGUARDS,
+  MAPADDRESS, circuit and stream commands, HSFETCH, ADD_ONION, DEL_ONION, ONION_CLIENT_AUTH_*). New:
+  Tor's answers are rewritten for Nyx on the way back. STREAM events keep id, status, circuit, port,
+  reason and purpose, but the destination reads `[scrubbed]:PORT`; SOCKS_USERNAME and SOCKS_PASSWORD
+  (Tor Browser's first-party isolation domain) and REND_QUERY (the onion address a circuit is for) are
+  removed from CIRC and STREAM events and from circuit-status; CONF_CHANGED events lose the lines of
+  hidden options. Why this narrow: any program of the user can start Nyx and read its screen, so Nyx
+  gets nothing such a program couldn't see anyway that would tell where this computer is or what the
+  other Tor apps visit. Visible on purpose: the circuits' relays (the guard among them) and Tor's
+  connections to relays and bridges, which `/proc/net/tcp` shows every program. Bridge lines are also
+  readable in `/etc/tor/torrc.d/50-prestium-assistant.conf` (the Tor Connection Assistant shows them
+  from there), so hiding them from Nyx is defence in depth. The filter now logs each refused request
+  once per connection (Nyx's configuration page used to log a line for every hidden option on every
+  redraw). Not tried on a booted ISO: Nyx against the real Tor through the filter (the test drives
+  stem's Controller, as Nyx does, through the real filter code to a stand-in Tor; Nyx 2.1.0 itself was
+  run against them once by hand, from the upstream 2.1.0 source with Debian's `python3.11.patch`
+  (`inspect.getfullargspec`), the only code patch in Debian's 2.1.0-3). Test: `tests/test_onion_grater_nyx.py`.
 
 ### New
 - **Gajim OpenPGP Keys** (`/usr/local/bin/prestium-gajim-keys`, *Communication* menu after Gajim),
