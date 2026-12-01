@@ -19,8 +19,11 @@
 #                DEL_ONION, HS_DESC events, read-only status.
 #   tor-assistant python3 /usr/local/bin/prestium-tor-assistant (2.0): read-only bootstrap
 #                status (GETINFO status/bootstrap-phase etc.), STATUS_CLIENT/NOTICE events.
-#   nyx          python3 /usr/bin/nyx: read-only GETINFO/GETCONF and events from allowlists
-#                (2.1.1, PRE-13 L3: GETINFO_NYX, GETCONF_NYX, EVENTS_NYX), SIGNAL NEWNYM/CLEARDNSCACHE.
+#   nyx          python3 /usr/bin/nyx: read-only, a profile of its own (2.1.1, PRE-14; see "Nyx" below):
+#                GETINFO/GETCONF/event allowlists derived from Nyx 2.1.0 and stem 1.8 (what they send),
+#                SIGNAL NEWNYM only, and Tor's answers rewritten on the way back (NyxScrub): STREAM
+#                destinations, SOCKS isolation fields and onion addresses removed, hidden options
+#                dropped from CONF_CHANGED.
 # Anything else, and any process whose primary group is prestium-localweb or with a uid other than
 # "user"/root (and the status helpers' uids) is refused; the local-only Firefox runs as the system user
 # prestium-localweb since 2.1.1 (PRE-13 H1), so it is refused by uid as well.
@@ -91,13 +94,62 @@ GETINFO_TCA = [r"version", r"status/bootstrap-phase", r"status/circuit-establish
 # Nothing else: no events, no GETCONF, no signals.
 GETINFO_BOOT = [r"version", r"status/bootstrap-phase"]
 GETCONF_TCA = [r"UseBridges", r"ClientTransportPlugin", r"DisableNetwork"]
-# 2.1.1 (PRE-13 L3): Nyx gets an allowlist too, of what Nyx 2.1 asks for (its header, graphs, log,
-# connection and configuration panels). Before, it could GETINFO and GETCONF anything but a few address
-# keys and subscribe to every event: e.g. config-text, entry-guards, STREAM and ADDRMAP events (every
-# destination the other Tor apps open), STATUS_SERVER (the external address). Left out on purpose:
-# address*, fingerprint, config-text, entry-guards, status/clients-seen, stream-status, onions/*,
-# hs/*; GETCONF Bridge, HiddenServiceOptions; events STREAM, ADDRMAP, HS_DESC*, STATUS_SERVER,
-# CLIENTS_SEEN, CONF_CHANGED, GUARD. Nyx shows those fields empty (its config panel a blank value).
+# Nyx (2.1.1, PRE-14: a profile of its own; PRE-13 L3 made it a plain allowlist).
+#
+# Who this is for: onion-grater gives this profile to the system's /usr/bin/nyx started by "user", and any
+# program of "user" can start Nyx (in a terminal it reads the screen of) and so see whatever Nyx sees. So
+# the rule is: Nyx gets what its panels need, and nothing a program of the user could not see otherwise
+# that tells where this computer is, what the other Tor apps visit, or lets it change Tor.
+#
+# Derived from what Nyx 2.1.0 and stem 1.8 send (their source, not guesses):
+#  - stem at connect: PROTOCOLINFO and AUTHENTICATE (answered here), SETEVENTS for its own SIGNAL,
+#    CONF_CHANGED and STATUS_SERVER listeners, GETCONF __OwningControllerProcess (refused: no TAKEOWNERSHIP);
+#  - header: version, status/version/current, process/pid|descriptor-limit, net/listeners/or|control,
+#    exit-policy/full, GETCONF Nickname DirPort ControlSocket CookieAuthentication HashedControlPassword;
+#    "fingerprint" and "address" are refused, Nyx shows "Unknown";
+#  - graphs: bw-event-cache, traffic/read|written, accounting/*, BW events, GETCONF BandwidthRate etc.;
+#  - connections: Nyx finds Tor's connections itself in /proc/net/tcp ("inference", by Tor's uid from
+#    process/user and the relays of ns/all; Tor's DisableDebuggerAttachment keeps the other resolvers
+#    out), then adds circuit-status, ns/id, desc/id, md/id, ip-to-country/<IPv4>, net/listeners/*;
+#    GETCONF HiddenServiceOptions and status/clients-seen are refused (Nyx treats them as empty);
+#  - log panel: events/names and the events picked (default NOTICE WARN ERR); config panel: config/names,
+#    then GETCONF of every option listed (SETCONF/RESETCONF/SAVECONF are refused, Nyx shows the error);
+#    torrc panel: config-file (Nyx reads the file itself; /etc/tor/torrc is world-readable);
+#  - keys: "n" = SIGNAL NEWNYM; the menu's "reload" (SIGNAL RELOAD) is refused.
+#
+# Refused, and why:
+#  GETINFO address*, fingerprint, config-text (all of torrc in one key: bridge lines), entry-guards (this
+#   computer's long-term guards), stream-status (every destination of every Tor app), onions/*, hs/*
+#   (onion services and their keys), status/clients-seen, ns/purpose/bridge, anything not listed.
+#  GETCONF: the options in GETCONF_NYX_HIDDEN (bridge lines and their secrets, upstream proxies and their
+#   credentials, this computer's own addresses, relay identity and keys, onion service and client-auth
+#   directories, MapAddress, pluggable-transport server settings), internal "__" options, and options
+#   that Tor 0.4.9 doesn't have. Nyx shows those blank. (Bridge lines are also in
+#   /etc/tor/torrc.d/50-prestium-assistant.conf, which the Tor Connection Assistant reads as "user": hiding
+#   them here is defence in depth, not the only barrier.)
+#  Events: STATUS_SERVER (Tor's guess of the external address), ADDRMAP (destinations), GUARD, HS_DESC*,
+#   CLIENTS_SEEN and anything not in EVENTS_NYX are silently left out of SETEVENTS.
+#  Signals: everything but NEWNYM (no RELOAD, SHUTDOWN, HALT, DUMP, DEBUG, ACTIVE/DORMANT, CLEARDNSCACHE).
+#  Commands: everything but GETINFO, GETCONF, SETEVENTS, SIGNAL NEWNYM, QUIT (no SETCONF, RESETCONF,
+#   SAVECONF, LOADCONF, TAKEOWNERSHIP, DROPGUARDS, DROPTIMEOUTS, DROPOWNERSHIP, MAPADDRESS, EXTENDCIRCUIT,
+#   SETCIRCUITPURPOSE, ATTACHSTREAM, CLOSESTREAM, CLOSECIRCUIT, REDIRECTSTREAM, POSTDESCRIPTOR, RESOLVE,
+#   HSFETCH, HSPOST, ADD_ONION, DEL_ONION, ONION_CLIENT_AUTH_*, USEFEATURE, AUTHCHALLENGE).
+#
+# Rewritten on the way back (NyxScrub):
+#  - STREAM events pass (Nyx's log panel can show them), with the destination replaced by
+#    "[scrubbed]:PORT": stream id, status, circuit, port, reason, source and purpose stay. The host or
+#    address would be what Tor Browser and the other Tor apps visit, which a program of the user can't
+#    otherwise see.
+#  - SOCKS_USERNAME / SOCKS_PASSWORD (Tor Browser's per-site isolation: the first-party domain) and
+#    REND_QUERY (the onion address a circuit is for) are removed from every line: CIRC and STREAM events
+#    and the circuit-status answer. (Under PRE-13's allowlist, CIRC events and circuit-status still
+#    carried them.)
+#  - CONF_CHANGED passes (stem keeps Nyx's config view up to date with it), without the lines of hidden
+#    options.
+# What stays visible on purpose: the circuits' relays, the guard among them, and Tor's connections to
+# relays and bridges (with their addresses): /proc/net/tcp shows those connections to every program
+# anyway. Tor's log events (DEBUG to ERR) pass: SafeLogging is on (tests/test_logs_readable.py), so
+# Tor scrubs addresses in them.
 FP = r"\$?[0-9A-Fa-f]{40}"
 NICK = r"[A-Za-z0-9]{1,19}"
 GETINFO_NYX = [r"version", r"config-file", r"config/names", r"config/defaults", r"events/names", r"info/names",
@@ -110,16 +162,131 @@ GETINFO_NYX = [r"version", r"config-file", r"config/names", r"config/defaults", 
                r"exit-policy/(full|default|ipv4|ipv6)", r"accounting/(enabled|hibernating|interval-start|interval-end|interval-wake|bytes|bytes-left)",
                r"ip-to-country/(ipv4-available|ipv6-available|\d{1,3}(\.\d{1,3}){3})",
                r"net/listeners/(or|dir|socks|control|dns|trans|natd|extor|httptunnel|metrics)"]
-GETCONF_NYX = [r"ControlSocket", r"ControlPort", r"CookieAuthentication", r"HashedControlPassword", r"DirPort",
-               r"ORPort", r"SocksPort", r"DataDirectory", r"DisableDebuggerAttachment", r"Log", r"Nickname",
-               r"PidFile", r"ExitPolicy", r"ExitPolicyRejectPrivate", r"ExitRelay", r"BridgeRelay",
-               r"PublishServerDescriptor", r"BandwidthRate", r"BandwidthBurst", r"RelayBandwidthRate",
-               r"RelayBandwidthBurst", r"MaxAdvertisedBandwidth", r"AccountingMax", r"AccountingStart",
-               r"UseBridges", r"ClientTransportPlugin", r"DisableNetwork", r"SafeLogging", r"MaxCircuitDirtiness",
-               r"NumEntryGuards", r"CircuitBuildTimeout", r"LearnCircuitBuildTimeout", r"ConnLimit", r"User"]
-EVENTS_NYX = {"BW", "CIRC", "CIRC_BW", "CIRC_MINOR", "ORCONN", "NEWCONSENSUS", "NEWDESC", "NS",
-              "STATUS_CLIENT", "STATUS_GENERAL", "BUILDTIMEOUT_SET", "SIGNAL", "NETWORK_LIVENESS",
-              "DEBUG", "INFO", "NOTICE", "WARN", "ERR"}
+# Tor 0.4.9's options (tor --list-torrc-options) without the hidden ones and the internal "__" options.
+GETCONF_NYX = """
+AccelDir AccelName AccountingMax AccountingRule AccountingStart AddressDisableIPv6
+AllowNonRFC953Hostnames AlternateBridgeAuthority AlternateDirAuthority AssumeReachable
+AssumeReachableIPv6 AuthDirBadExit AuthDirBadExitCCs AuthDirFastGuarantee AuthDirGuardBWGuarantee
+AuthDirHasIPv6Connectivity AuthDirInvalid AuthDirInvalidCCs AuthDirListBadExits
+AuthDirListMiddleOnly AuthDirMaxServersPerAddr AuthDirMiddleOnly AuthDirMiddleOnlyCCs AuthDirPinKeys
+AuthDirReject AuthDirRejectCCs AuthDirRejectRequestsUnderLoad AuthDirSharedRandomness
+AuthDirSupport048Clients AuthDirTestEd25519LinkKeys AuthDirTestReachability AuthDirVoteGuard
+AuthDirVoteGuardBwThresholdFraction AuthDirVoteGuardGuaranteeTimeKnown AuthDirVoteGuardGuaranteeWFU
+AuthDirVoteStableGuaranteeMinUptime AuthDirVoteStableGuaranteeMTBF AuthoritativeDirectory
+AutomapHostsOnResolve AutomapHostsSuffixes AvoidDiskWrites BandwidthBurst BandwidthRate
+BridgeAuthoritativeDir BridgeDistribution BridgeRecordUsageByCountry BridgeRelay CacheDirectory
+CacheDirectoryGroupReadable CellStatistics CircuitBuildTimeout CircuitPadding
+CircuitPriorityHalflife CircuitsAvailableTimeout CircuitStreamTimeout
+ClientBootstrapConsensusAuthorityDownloadInitialDelay
+ClientBootstrapConsensusAuthorityOnlyDownloadInitialDelay
+ClientBootstrapConsensusFallbackDownloadInitialDelay ClientBootstrapConsensusMaxInProgressTries
+ClientDNSRejectInternalAddresses ClientOnly ClientPreferIPv6DirPort ClientPreferIPv6ORPort
+ClientRejectInternalAddresses ClientTransportPlugin ClientUseIPv4 ClientUseIPv6
+CompiledProofOfWorkHash ConfluxClientUX ConfluxEnabled ConnDirectionStatistics ConnectionPadding
+ConnLimit ConsensusParams ConstrainedSockets ConstrainedSockSize ControlPort
+ControlPortFileGroupReadable ControlPortWriteToFile ControlSocket ControlSocketsGroupWritable
+CookieAuthentication CookieAuthFile CookieAuthFileGroupReadable CountPrivateBandwidth DataDirectory
+DataDirectoryGroupReadable DirAllowPrivateAddresses DirAuthority DirAuthorityFallbackRate DirCache
+DirPolicy DirPort DirPortFrontPage DirReqStatistics DisableAllSwap DisableDebuggerAttachment
+DisableNetwork DisableOOSCheck DNSPort DormantCanceledByStartup DormantClientTimeout
+DormantOnFirstStartup DormantTimeoutDisabledByIdleStreams DormantTimeoutEnabled DoSBeginDirBurst
+DoSBeginDirDefenseType DoSBeginDirRate DoSBeginDirRateEnabled DoSCircuitCreationBurst
+DoSCircuitCreationDefenseTimePeriod DoSCircuitCreationDefenseType DoSCircuitCreationEnabled
+DoSCircuitCreationMinConnections DoSCircuitCreationRate DoSConnectionConnectBurst
+DoSConnectionConnectDefenseTimePeriod DoSConnectionConnectRate DoSConnectionDefenseType
+DoSConnectionEnabled DoSConnectionMaxConcurrentCount DoSRefuseSingleHopClientRendezvous
+DoSStreamCreationBurst DoSStreamCreationDefenseType DoSStreamCreationEnabled DoSStreamCreationRate
+DownloadExtraInfo EnforceDistinctSubnets EntryNodes EntryStatistics ExcludeExitNodes ExcludeNodes
+ExitNodes ExitPolicy ExitPolicyRejectLocalInterfaces ExitPolicyRejectPrivate ExitPortStatistics
+ExitRelay ExtendAllowPrivateAddresses ExtendByEd25519ID ExtORPortCookieAuthFileGroupReadable
+ExtraInfoStatistics FallbackDir FascistFirewall FetchDirInfoEarly FetchDirInfoExtraEarly
+FetchHidServDescriptors FetchServerDescriptors FetchUselessDescriptors FirewallPorts
+GeoIPExcludeUnknown GeoIPFile GeoIPv6File GuardfractionFile GuardLifetime HardwareAccel
+HeartbeatPeriod HiddenServiceAllowUnknownPorts HiddenServiceDirGroupReadable
+HiddenServiceEnableIntroDoSBurstPerSec HiddenServiceEnableIntroDoSDefense
+HiddenServiceEnableIntroDoSRatePerSec HiddenServiceExportCircuitID HiddenServiceMaxStreams
+HiddenServiceMaxStreamsCloseCircuit HiddenServiceNonAnonymousMode HiddenServiceNumIntroductionPoints
+HiddenServicePoWDefensesEnabled HiddenServicePoWQueueBurst HiddenServicePoWQueueRate
+HiddenServiceSingleHopMode HiddenServiceStatistics HiddenServiceVersion HSLayer2Nodes HSLayer3Nodes
+HTTPTunnelPort IPv6Exit KeepalivePeriod KeepBindCapabilities KeyDirectoryGroupReadable
+KISTSchedRunInterval KISTSockBufSizeFactor LearnCircuitBuildTimeout Log LogMessageDomains
+LogTimeGranularity LongLivedPorts MainloopStats MaxAdvertisedBandwidth MaxCircuitDirtiness
+MaxClientCircuitsPending MaxConsensusAgeForDiffs MaxHSDirCacheBytes MaxMemInQueues
+MaxOnionQueueDelay MaxUnparseableDescSizeToLog MetricsPort MetricsPortPolicy MiddleNodes
+MinimalAcceptedServerVersion MinMeasuredBWsForAuthToIgnoreAdvertised MinUptimeHidServDirectoryV2
+NATDPort NewCircuitPeriod Nickname NodeFamily NoExec NumCPUs NumDirectoryGuards NumEntryGuards
+NumPrimaryGuards OfflineMasterKey ORPort OverloadStatistics PaddingStatistics PathBiasCircThreshold
+PathBiasDropGuards PathBiasExtremeRate PathBiasExtremeUseRate PathBiasNoticeRate
+PathBiasNoticeUseRate PathBiasScaleThreshold PathBiasScaleUseThreshold PathBiasUseThreshold
+PathBiasWarnRate PathsNeededToBuildCircuits PerConnBWBurst PerConnBWRate PidFile ProtocolWarnings
+PublishHidServDescriptors PublishServerDescriptor ReachableAddresses ReachableDirAddresses
+ReachableORAddresses RecommendedClientVersions RecommendedServerVersions RecommendedVersions
+ReconfigDropsBridgeDescs ReducedCircuitPadding ReducedConnectionPadding ReducedExitPolicy
+ReevaluateExitPolicy RefuseUnknownExits RejectPlaintextPorts RelayBandwidthBurst RelayBandwidthRate
+RephistTrackTime RunAsDaemon SafeLogging SafeSocks Sandbox Schedulers ServerDNSAllowBrokenConfig
+ServerDNSAllowNonRFC953Hostnames ServerDNSDetectHijacking ServerDNSRandomizeCase
+ServerDNSResolvConfFile ServerDNSSearchDomains ServerDNSTestAddresses ShutdownWaitLength
+SigningKeyLifetime SocksPolicy SocksPort SocksTimeout SSLKeyLifetime StrictNodes SyslogIdentityTag
+TestingAuthDirTimeToLearnReachability TestingAuthKeyLifetime TestingAuthKeySlop
+TestingBridgeBootstrapDownloadInitialDelay TestingBridgeDownloadInitialDelay
+TestingClientConsensusDownloadInitialDelay TestingClientDownloadInitialDelay
+TestingClientMaxIntervalWithoutRequest TestingDirAuthVoteExit TestingDirAuthVoteExitIsStrict
+TestingDirAuthVoteGuard TestingDirAuthVoteGuardIsStrict TestingDirAuthVoteHSDir
+TestingDirAuthVoteHSDirIsStrict TestingDirConnectionMaxStall TestingEnableCellStatsEvent
+TestingEnableConnBwEvent TestingLinkCertLifetime TestingLinkKeySlop TestingMinExitFlagThreshold
+TestingMinFastFlagThreshold TestingMinTimeToReportBandwidth
+TestingServerConsensusDownloadInitialDelay TestingServerDownloadInitialDelay TestingSigningKeySlop
+TestingTorNetwork TestingV3AuthInitialDistDelay TestingV3AuthInitialVoteDelay
+TestingV3AuthInitialVotingInterval TestingV3AuthVotingStartOffset TestSocks
+TokenBucketRefillInterval TrackHostExits TrackHostExitsExpire TransPort TransProxyType
+TruncateLogFile UnixSocksGroupWritable UpdateBridgesFromAuthority UseBridges UseDefaultFallbackDirs
+UseEntryGuards UseGuardFraction UseMicrodescriptors User V3AuthDistDelay V3AuthNIntervalsValid
+V3AuthoritativeDirectory V3AuthUseLegacyKey V3AuthVoteDelay V3AuthVotingInterval V3BandwidthsFile
+VanguardsLiteEnabled VersioningAuthoritativeDirectory VirtualAddrNetworkIPv4 VirtualAddrNetworkIPv6
+WarnPlaintextPorts
+""".split()
+# not in GETCONF_NYX, on purpose (the list above is the allowlist; this one documents and is tested)
+GETCONF_NYX_HIDDEN = ['Bridge', 'BridgePassword', 'Socks4Proxy', 'Socks5Proxy', 'Socks5ProxyUsername',
+    'Socks5ProxyPassword', 'HTTPProxy', 'HTTPProxyAuthenticator', 'HTTPSProxy',
+    'HTTPSProxyAuthenticator', 'TCPProxy', 'Address', 'OutboundBindAddress', 'OutboundBindAddressExit',
+    'OutboundBindAddressOR', 'OutboundBindAddressPT', 'ContactInfo', 'MyFamily', 'FamilyId',
+    'FamilyKeyDirectory', 'KeyDirectory', 'HashedControlPassword', 'HiddenServiceDir',
+    'HiddenServicePort', 'HiddenServiceOnionBalanceInstance', 'ClientOnionAuthDir', 'MapAddress',
+    'ExtORPort', 'ExtORPortCookieAuthFile', 'ServerTransportListenAddr', 'ServerTransportOptions',
+    'ServerTransportPlugin']
+EVENTS_NYX = {"BW", "CIRC", "CIRC_BW", "CIRC_MINOR", "ORCONN", "STREAM", "CONF_CHANGED", "NEWCONSENSUS",
+              "NEWDESC", "NS", "STATUS_CLIENT", "STATUS_GENERAL", "BUILDTIMEOUT_SET", "SIGNAL",
+              "NETWORK_LIVENESS", "DEBUG", "INFO", "NOTICE", "WARN", "ERR"}
+_NYX_GETCONF_RE = re.compile("^(%s)$" % "|".join(GETCONF_NYX), re.I)
+_SOCKS_ISO = re.compile(rb' (?:SOCKS_USERNAME|SOCKS_PASSWORD)="(?:[^"\\\r\n]|\\.)*"| REND_QUERY=[^ \r\n]*')
+_STREAM = re.compile(rb"^(650 STREAM [0-9]+ [A-Z]+ [0-9]+ )([^ \r\n]+)")
+
+class NyxScrub:
+    """Rewrites Tor's lines for Nyx (see "Nyx" above). feed(line) returns the line to pass, or None."""
+    def __init__(self):
+        self.in_conf = False
+
+    def feed(self, line):
+        if self.in_conf:
+            if line.startswith(b"650-"):
+                key = line[4:].rstrip(b"\r\n").split(b"=", 1)[0].decode("ascii", "replace")
+                return line if _NYX_GETCONF_RE.match(key) else None
+            self.in_conf = False          # "650 OK" ends the event (anything else: not ours to keep)
+            return line
+        if line.startswith(b"650-CONF_CHANGED"):
+            self.in_conf = True
+            return line
+        if b"SOCKS_" in line or b"REND_QUERY" in line:
+            line = _SOCKS_ISO.sub(b"", line)
+        m = _STREAM.match(line)
+        if m:
+            target = m.group(2)
+            if not target.startswith(b"(Tor_internal)"):
+                port = target.rsplit(b":", 1)[1] if b":" in target else b"0"
+                if not port.isdigit():
+                    port = b"0"
+                line = m.group(1) + b"[scrubbed]:" + port + line[m.end():]
+        return line
 
 PROFILES = {
     "tor-browser": {
@@ -148,11 +315,11 @@ PROFILES = {
     },
     "nyx": {
         "getinfo": [re.compile("^(%s)$" % k, re.I) for k in GETINFO_NYX],
-        "getconf": [re.compile("^(%s)$" % k, re.I) for k in GETCONF_NYX],
+        "getconf": [_NYX_GETCONF_RE],
         "events": EVENTS_NYX,
-        "signals": {"NEWNYM", "CLEARDNSCACHE"},
+        "signals": {"NEWNYM"},
         "onion_auth": False, "add_onion": False, "nyx": False,
-        "stream_filter": False,
+        "stream_filter": False, "rewrite": NyxScrub,
     },
     "tor-bootstrap": {
         "getinfo": [re.compile("^(%s)$" % k, re.I) for k in GETINFO_BOOT],
@@ -376,6 +543,8 @@ def read_cookie():
 
 async def pump_tor_to_client(treader, cwriter, profile):
     sf = PROFILES[profile]["stream_filter"]
+    rw = PROFILES[profile].get("rewrite")
+    rw = rw() if rw else None      # 2.1.1 (PRE-14): per-connection state (multi-line CONF_CHANGED)
     try:
         while True:
             line = await treader.readline()
@@ -383,6 +552,10 @@ async def pump_tor_to_client(treader, cwriter, profile):
                 break
             if sf and line.startswith(b"650 STREAM ") and b"SOCKS_USERNAME=" not in line:
                 continue
+            if rw is not None:
+                line = rw.feed(line)
+                if line is None:
+                    continue
             cwriter.write(line)
             await cwriter.drain()
     except (ConnectionError, asyncio.IncompleteReadError):
@@ -417,6 +590,7 @@ async def handle(creader, cwriter):
         cwriter.write(b"551 Tor control port unavailable\r\n")
         await cwriter.drain(); cwriter.close(); return
     pump = asyncio.ensure_future(pump_tor_to_client(treader, cwriter, profile))
+    logged = set()
     try:
         while True:
             raw = await creader.readline()
@@ -432,8 +606,15 @@ async def handle(creader, cwriter):
             if fwd is not None:
                 twriter.write((fwd + "\r\n").encode()); await twriter.drain()
             else:
-                if reply.startswith("510") or reply.startswith("552"):
-                    log("%s pid %s: filtered: %s" % (profile, pid, line.split(None, 1)[0][:32]))
+                # 2.1.1 (PRE-14): each refusal once per connection (Nyx's config panel asks for every
+                # option on every redraw; a hidden one would otherwise log a line each time)
+                word = line.split(None, 1)[0][:32]
+                # (at most 512 remembered per connection; past that every refusal is logged again)
+                key = (word.upper(), reply[:200])
+                if (reply.startswith("510") or reply.startswith("552")) and key not in logged:
+                    if len(logged) < 512:
+                        logged.add(key)
+                    log("%s pid %s: filtered: %s" % (profile, pid, word))
                 cwriter.write(reply.encode()); await cwriter.drain()
     except (ConnectionError, asyncio.IncompleteReadError):
         pass
