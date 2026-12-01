@@ -19,10 +19,11 @@
 #                DEL_ONION, HS_DESC events, read-only status.
 #   tor-assistant python3 /usr/local/bin/prestium-tor-assistant (2.0): read-only bootstrap
 #                status (GETINFO status/bootstrap-phase etc.), STATUS_CLIENT/NOTICE events.
-#   nyx          python3 /usr/bin/nyx: read-only GETINFO/GETCONF (no address*),
-#                events, SIGNAL NEWNYM/CLEARDNSCACHE.
-# Anything else, and any process whose primary group is prestium-localweb
-# (local-only Firefox) or with a uid other than "user"/root, is refused.
+#   nyx          python3 /usr/bin/nyx: read-only GETINFO/GETCONF and events from allowlists
+#                (2.1.1, PRE-13 L3: GETINFO_NYX, GETCONF_NYX, EVENTS_NYX), SIGNAL NEWNYM/CLEARDNSCACHE.
+# Anything else, and any process whose primary group is prestium-localweb or with a uid other than
+# "user"/root (and the status helpers' uids) is refused; the local-only Firefox runs as the system user
+# prestium-localweb since 2.1.1 (PRE-13 H1), so it is refused by uid as well.
 import asyncio, binascii, grp, os, pwd, re, socket, struct, sys, syslog, unicodedata
 
 LISTEN = "/run/onion-grater/control"
@@ -90,7 +91,35 @@ GETINFO_TCA = [r"version", r"status/bootstrap-phase", r"status/circuit-establish
 # Nothing else: no events, no GETCONF, no signals.
 GETINFO_BOOT = [r"version", r"status/bootstrap-phase"]
 GETCONF_TCA = [r"UseBridges", r"ClientTransportPlugin", r"DisableNetwork"]
-DENY_GETINFO_NYX = re.compile(r"^(address(/v[46])?|traffic/.*xx|fingerprint)$", re.I)
+# 2.1.1 (PRE-13 L3): Nyx gets an allowlist too, of what Nyx 2.1 asks for (its header, graphs, log,
+# connection and configuration panels). Before, it could GETINFO and GETCONF anything but a few address
+# keys and subscribe to every event: e.g. config-text, entry-guards, STREAM and ADDRMAP events (every
+# destination the other Tor apps open), STATUS_SERVER (the external address). Left out on purpose:
+# address*, fingerprint, config-text, entry-guards, status/clients-seen, stream-status, onions/*,
+# hs/*; GETCONF Bridge, HiddenServiceOptions; events STREAM, ADDRMAP, HS_DESC*, STATUS_SERVER,
+# CLIENTS_SEEN, CONF_CHANGED, GUARD. Nyx shows those fields empty (its config panel a blank value).
+FP = r"\$?[0-9A-Fa-f]{40}"
+NICK = r"[A-Za-z0-9]{1,19}"
+GETINFO_NYX = [r"version", r"config-file", r"config/names", r"config/defaults", r"events/names", r"info/names",
+               r"signal/names", r"features/names", r"traffic/read", r"traffic/written", r"uptime",
+               r"process/(pid|uid|user|descriptor-limit)", r"status/version/(current|recommended)",
+               r"status/bootstrap-phase", r"status/circuit-established", r"status/enough-dir-info",
+               r"network-liveness", r"dormant", r"circuit-status", r"bw-event-cache",
+               r"ns/all", r"ns/(id/%s|name/%s)" % (FP, NICK), r"desc/(id/%s|name/%s)" % (FP, NICK),
+               r"md/all", r"md/(id/%s|name/%s)" % (FP, NICK),
+               r"exit-policy/(full|default|ipv4|ipv6)", r"accounting/(enabled|hibernating|interval-start|interval-end|interval-wake|bytes|bytes-left)",
+               r"ip-to-country/(ipv4-available|ipv6-available|\d{1,3}(\.\d{1,3}){3})",
+               r"net/listeners/(or|dir|socks|control|dns|trans|natd|extor|httptunnel|metrics)"]
+GETCONF_NYX = [r"ControlSocket", r"ControlPort", r"CookieAuthentication", r"HashedControlPassword", r"DirPort",
+               r"ORPort", r"SocksPort", r"DataDirectory", r"DisableDebuggerAttachment", r"Log", r"Nickname",
+               r"PidFile", r"ExitPolicy", r"ExitPolicyRejectPrivate", r"ExitRelay", r"BridgeRelay",
+               r"PublishServerDescriptor", r"BandwidthRate", r"BandwidthBurst", r"RelayBandwidthRate",
+               r"RelayBandwidthBurst", r"MaxAdvertisedBandwidth", r"AccountingMax", r"AccountingStart",
+               r"UseBridges", r"ClientTransportPlugin", r"DisableNetwork", r"SafeLogging", r"MaxCircuitDirtiness",
+               r"NumEntryGuards", r"CircuitBuildTimeout", r"LearnCircuitBuildTimeout", r"ConnLimit", r"User"]
+EVENTS_NYX = {"BW", "CIRC", "CIRC_BW", "CIRC_MINOR", "ORCONN", "NEWCONSENSUS", "NEWDESC", "NS",
+              "STATUS_CLIENT", "STATUS_GENERAL", "BUILDTIMEOUT_SET", "SIGNAL", "NETWORK_LIVENESS",
+              "DEBUG", "INFO", "NOTICE", "WARN", "ERR"}
 
 PROFILES = {
     "tor-browser": {
@@ -118,10 +147,11 @@ PROFILES = {
         "stream_filter": False,
     },
     "nyx": {
-        "getinfo": None, "getconf": None,   # read-only, see DENY_GETINFO_NYX
-        "events": None,                     # any event type
+        "getinfo": [re.compile("^(%s)$" % k, re.I) for k in GETINFO_NYX],
+        "getconf": [re.compile("^(%s)$" % k, re.I) for k in GETCONF_NYX],
+        "events": EVENTS_NYX,
         "signals": {"NEWNYM", "CLEARDNSCACHE"},
-        "onion_auth": False, "add_onion": False, "nyx": True,
+        "onion_auth": False, "add_onion": False, "nyx": False,
         "stream_filter": False,
     },
     "tor-bootstrap": {
@@ -273,18 +303,14 @@ def check(profile, line):
         if not keys:
             return None, "512 Missing argument\r\n"
         for k in keys:
-            if p["nyx"]:
-                if DENY_GETINFO_NYX.match(k):
-                    return None, '552 Unrecognized key "%s"\r\n' % k
-            elif not any(r.match(k) for r in p["getinfo"]):
+            if not any(r.match(k) for r in p["getinfo"]):
                 return None, '552 Unrecognized key "%s"\r\n' % k
         return line, None
     if cmd == "GETCONF":
         keys = split_args(rest)
-        if not p["nyx"]:
-            for k in keys:
-                if not any(r.match(k) for r in p["getconf"]):
-                    return None, '552 Unrecognized configuration key "%s"\r\n' % k
+        for k in keys:
+            if not any(r.match(k) for r in p["getconf"]):
+                return None, '552 Unrecognized configuration key "%s"\r\n' % k
         return line, None
     if cmd == "SETEVENTS":
         evs = split_args(rest)

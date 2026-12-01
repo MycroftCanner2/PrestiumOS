@@ -69,6 +69,8 @@ order the work was done in.
 
 The quick_qubes-only changes are at the end of this section; what the quick_qubes variant is, and how
 it differs from `main`, is in the section above.
+F-17 to F-24 come from the December 2026 audit of the firewall and of real-IP leaks (Tails as the
+baseline).
 
 ### Security
 - **Confined applications no longer reach the session bus, the system bus or the Wayland broker
@@ -221,6 +223,85 @@ it differs from `main`, is in the section above.
   BUILDING.md also records why the kernel stays on Debian 13's 6.12 line: trixie-backports' signed
   7.3 kernel would need AppArmor 5 (not in trixie) for Unix-socket path mediation.
   Test: `tests/test_release_docs.sh`.
+
+- **Programs of the user can no longer reach the I2P console, the torrent client or The Lounge
+  (F-17).** The firewall let group `prestium-localweb` reach 127.0.0.1 ports 7070, 7685, 9000 and 9010
+  (the local-only Firefox ran with that group through `sg`), and `user` was a member, so any program of
+  the user could run `sg prestium-localweb` without a password and read the i2pd console (which shows
+  the machine's public address), drive the torrent RPC or The Lounge, and read the console password
+  (`/run/prestium/i2pd-console.pass` was group `user`). Now `prestium-localweb` is a system user and
+  the firewall matches that uid only; `user` is taken out of the group (hook 0100). The Wayland broker
+  starts the browser (new requests `localweb console|torrents|irc-i2p|irc-tor`) as that user in a
+  transient service (`ProtectHome=yes`, `PrivateTmp=yes`, no session bus, `UMask=0027`) on a second
+  restricted Wayland socket, `/run/prestium-wl/<uid>/localweb/apps` (root:prestium-localweb 0660).
+  The broker reads the console password (now root-only, 0600) and The Lounge's sign-in token and hands
+  them over in a one-off page in the browser's own 0700 directory, never in a command line.
+  `prestium-localfox`, `prestium-i2p-console`, `prestium-irc` and `prestium-torrents` only name the page.
+  Adding a torrent goes through the broker too (`torrent-add`, confirmed in a dialog; the file is read
+  as the user, the RPC call is made as `prestium-localweb`); before, `prestium-torrents FILE` posted to
+  the RPC as `user`, which the firewall refused. What changes for you: each local page opens in a
+  window and profile of its own (asking again for an open page does nothing), the browser saves to
+  `/var/lib/prestium-localweb-downloads` (readable by you) instead of `~/Downloads`, and its file
+  picker no longer sees your home: add a `.torrent` from the file manager (*Open With Torrents (I2P)*)
+  or with `prestium-torrents FILE`. Not yet tried on a booted ISO (Firefox on the second socket, as a
+  system user, without D-Bus). Tests: `tests/test_localweb_broker.py`, `tests/test_localfox_argv.sh`,
+  `tests/test_firewall_netns.sh`.
+
+- **i2pd's port closes when i2pd stops, and only i2pd may answer on it (F-18).** The inbound rule for
+  i2pd's per-boot port stayed until the next start, and the ESTABLISHED rule let any process answer:
+  a program of the user that bound the port while i2pd was stopped took connections from I2P peers.
+  `prestium-i2pd-port stop` (i2pd's new `ExecStopPost`) removes the port and console password files
+  and reloads a running ferm (never starts one, skipped while the system shuts down; a failure is
+  logged and exits non-zero, the files are removed anyway). ferm.conf drops anything sent from that
+  port by another uid, before the ESTABLISHED rule, so even a stale rule serves nobody else.
+  Tests: `tests/test_i2pd_port_rollback.sh`, `tests/test_firewall_netns.sh`.
+
+- **The SOCKS outproxy follows the I2P hop setting (F-19).** `socks-outproxy-tcp/udp` (clearnet
+  through 127.0.0.1:4447) stayed at 1 hop with length variance 1 whatever the I2P Connection Assistant
+  was set to; they now ship at 3 hops without variance and the assistant sets them like every other
+  tunnel. The README says so. Tests: `tests/test_i2p_mode.py`, `tests/test_i2p_tunnel_budget.py`.
+
+- **Before ferm loads, only root may use loopback (F-20).** The early drop-all
+  (`prestium-firewall-early`, also ferm's `ExecStop`) accepted all loopback output, so every uid could
+  reach every local service until ferm loaded or after it stopped. Now: loopback output for uid 0 and
+  established connections only; without the owner or state module the rule is missing and loopback
+  stays closed (fail closed, reported). Test: `tests/test_firewall_early.sh`.
+
+- **No IPv6 and no connection sharing through NetworkManager (F-21).** `prestium-mac-guard` sets any
+  connection's `ipv6.method` back to `disabled` (NetworkManager fills in `auto` for a connection made
+  without an IPv6 setting, which turns IPv6 back on for the device), reapplied on an active device
+  (disconnected if that fails), and resets `shared` mode (DHCP server, forwarding, NAT for other
+  devices) with a disconnect and a safety flag, like a MAC change. NetworkManager adds no firewall rules
+  of its own (`firewall-backend=none`). With `nomacspoof` the guard now runs too and checks only these.
+  Tests: `tests/test_mac_guard_policy.py`, `tests/test_mac_guard_dbus.py`.
+
+- **Nyx gets an allowlist at the Tor control filter (F-22).** onion-grater let Nyx GETINFO and GETCONF
+  anything but a few address keys and subscribe to every event: for example `config-text`,
+  `entry-guards`, STREAM and ADDRMAP events (every destination the other Tor apps open) or
+  STATUS_SERVER (the external address). It now gets what Nyx 2.1 asks for in its panels (version,
+  traffic, process, uptime, consensus and descriptors, circuits, exit policy, accounting, listeners;
+  BW, CIRC, ORCONN, NEWCONSENSUS, NEWDESC, NS, STATUS_CLIENT/GENERAL and the log levels) and nothing
+  else; Nyx shows the rest empty. Not yet tried with Nyx on a booted ISO. Test:
+  `tests/test_onion_grater_nyx.py`.
+
+- **i2pd and Tor can't send to private, link-local or multicast addresses (F-23).** i2pd may no
+  longer send to 0/8, 10/8, 169.254/16, 172.16/12, 192.168/16, 224/4 and 240/4 (I2P peers publish
+  public addresses; UPnP is off); Tor not to 224/4 and 240/4 (bridges on a private network and
+  Snowflake's WebRTC keep working; reseeding over Tor is unaffected). Test: `tests/test_firewall_netns.sh`.
+
+- **The README says what I2P shows about you (F-24).** i2pd publishes this computer's public IP
+  address and port in the I2P network database, relays other people's traffic through it, and Tor and
+  I2P used from the same address can be linked by someone who watches both.
+
+- **A firewall test in network namespaces (F-17 to F-23).** `tests/test_firewall_netns.sh` renders
+  ferm.conf, converts it to nftables (`iptables-restore-translate`: this box's and many CI kernels
+  have no `xt_owner` for legacy iptables) and loads it in a private namespace pair, then probes as each
+  uid: who reaches which loopback port and the network, `sg prestium-localweb` reaching none of the
+  local pages, i2pd's port answered only by i2pd and closed after a stop, the address limits of F-23,
+  and no IPv6. It SKIPs (and claims nothing) without root, namespaces, nft, ferm or the translator.
+  Not covered there: packets without a socket (nft's `skuid !=` does not match them, xt_owner's
+  `! --uid-owner` does), the Snowflake include, and the early drop-all where legacy iptables has no
+  owner match (SKIP).
 
 ### New
 - **Gajim OpenPGP Keys** (`/usr/local/bin/prestium-gajim-keys`, *Communication* menu after Gajim),

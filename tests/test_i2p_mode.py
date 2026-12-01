@@ -96,9 +96,12 @@ check("outproxy = http://5d4s7pcvfdpftfk7npc7hllyujhufsdprtrf4o53i44rgsa2xbwa.b3
       and "inbound.length = 5" in w and "outbound.length = 5" in w, "browser proxy: StormyCloud, 5 hops")
 for s in ("socks-outproxy-tcp", "socks-outproxy-udp"):
     b = sect(tun, s)
+    # 2.1.1 (PRE-13 M2): the SOCKS outproxy follows the hop setting too (it stayed at 1 before)
     check("port = 4500" in b and "destination = 5d4s7pcvfdpftfk7npc7hllyujhufsdprtrf4o53i44rgsa2xbwa.b32.i2p" in b
-          and ".length = 5" not in b and orig_len[s] == re.findall(r"^\w+\.length = \d+$", b, re.M),
-          "%s: StormyCloud, still port 4500, hop setting unchanged" % s)
+          and "inbound.length = 5" in b and "outbound.length = 5" in b
+          and "inbound.lengthVariance = 0" in b and "outbound.lengthVariance = 0" in b
+          and orig_len[s] == ["inbound.length = 3", "outbound.length = 3"],
+          "%s: StormyCloud, still port 4500, 5 hops like the other tunnels (shipped: 3)" % s)
 check("outbound.length = 5" in sect(tun, "IRC2P"), "other tunnels get 5 hops")
 m = open(main).read()
 check(re.search(r"^share = 80$", m, re.M) and re.search(r"^bandwidth = 128$", m, re.M)

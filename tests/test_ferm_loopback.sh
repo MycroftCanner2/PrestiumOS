@@ -34,6 +34,16 @@ cat "$R"/config/includes.chroot/etc/sysctl.d/* "$R"/config/includes.chroot/usr/l
 grep -q 'outerface ! lo mod owner uid-owner \$tor_uid proto udp ACCEPT;' "$R/config/includes.chroot/usr/local/sbin/prestium-tor-mode" \
   && ok "Snowflake UDP rule stays off loopback" || bad "Snowflake rule"
 if command -v ferm >/dev/null; then
-  ferm --noexec --lines "$F" >/dev/null 2>&1 && ok "ferm renders it" || bad "ferm cannot render ferm.conf"
+  # 2.1.1: rendered with the port getter, the Tor include and the named users replaced (they don't
+  # exist outside Prestium); ferm reads the kernel's table list, so it needs root (sudo -n) here
+  SUDO=; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && SUDO="sudo -n"; }
+  if [ "$(id -u)" = 0 ] || [ -n "$SUDO" ]; then
+    T=$(mktemp -d); : > "$T/pt.conf"
+    sed -e "s#\`/usr/local/lib/prestium/i2pd-port-get\`#\`echo 23456\`#" -e "s#'/etc/ferm/prestium-tor-pt.conf'#'$T/pt.conf'#" \
+        -e 's/= debian-tor;/= 107;/;s/= prestium-localweb;/= 990;/;s/= thelounge;/= 991;/;s/= thelounge-tor;/= 992;/;s/= prestium-ptdns;/= 993;/;s/uid-owner prestium-htp/uid-owner 994/' \
+        "$F" > "$T/ferm.conf"
+    $SUDO ferm --noexec --lines "$T/ferm.conf" >/dev/null 2>"$T/err" && ok "ferm renders it" || bad "ferm cannot render ferm.conf: $(head -c 300 "$T/err")"
+    rm -rf "$T"
+  else echo "SKIP ferm render (needs root for ferm --noexec)"; fi
 else echo "SKIP ferm missing"; fi
 exit $fail

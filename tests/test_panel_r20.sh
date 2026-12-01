@@ -14,6 +14,6 @@ grep -q 'if cmd == \"menu\":' "$B"
 grep -q '\"menu\",' "$R/usr/local/bin/prestium-wl"
 D=$R/usr/share/applications/prestium-localfox.desktop
 grep -q '^StartupWMClass=PrestiumLocalFirefox$' "$D"; grep -q '^Icon=prestium-localfox$' "$D"
-grep -q -- "--name prestium-localfox --class PrestiumLocalFirefox" "$R/usr/local/bin/prestium-localfox"
+grep -q -- "--name prestium-localfox --class PrestiumLocalFirefox" "$R/usr/local/lib/prestium/prestium-localfox-start"
 grep -q 'apps/prestium-localfox.png' "$(dirname "$0")/../config/hooks/live/0200-prestium-thirdparty.hook.chroot"
 echo "panel root menu + icon-only taskbar: OK"

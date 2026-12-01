@@ -144,14 +144,48 @@ class Guard(dbusmock.DBusTestCase):
         self.assertEqual(self.flags(), "")
         self.assertFalse(os.path.exists(self.nftf) and "78:dd:08:d2:3d:43" in open(self.nftf).read())
 
-    def test_nomacspoof_disables_guard(self):
+    def add_conn(self, cid, uuid, extra):
+        settings = self.dbus_con.get_object("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager/Settings")
+        d = {"connection": dbus.Dictionary({"id": cid, "type": "802-3-ethernet", "uuid": uuid}, signature="sv")}
+        for k, v in extra.items():
+            d[k] = dbus.Dictionary(v, signature="sv")
+        path = settings.AddConnection(dbus.Dictionary(d, signature="sa{sv}"), dbus_interface=SETTINGS_IFACE)
+        conn = self.dbus_con.get_object("org.freedesktop.NetworkManager", path)
+        return lambda: conn.GetSettings(dbus_interface="org.freedesktop.NetworkManager.Settings.Connection")
+
+    def test_ipv6_auto_set_back_quietly(self):
+        # 2.1.1 (PRE-13 L2): NetworkManager fills in ipv6.method=auto for a new connection; set back, no flag
+        self.start_guard()
+        get = self.add_conn("Home", "11111111-2222-3333-4444-666666666666",
+                            {"ipv6": {"method": "auto", "addresses": dbus.Array([], signature="(ayuay)")}})
+        self.assertTrue(wait(lambda: get().get("ipv6", {}).get("method") == "disabled"), "IPv6 not disabled: %s" % get())
+        time.sleep(0.5)
+        self.assertEqual(self.flags(), "")
+
+    def test_shared_mode_reset_and_flagged(self):
+        self.start_guard()
+        get = self.add_conn("Hotspot", "11111111-2222-3333-4444-777777777777",
+                            {"ipv4": {"method": "shared"}, "ipv6": {"method": "shared"}})
+        self.assertTrue(wait(lambda: get().get("ipv4", {}).get("method") == "auto"
+                             and get().get("ipv6", {}).get("method") == "disabled"), "shared not reset: %s" % get())
+        self.assertTrue(wait(lambda: "share this computer's network" in self.flags()), self.flags())
+
+    def test_nomacspoof_keeps_ip_checks_only(self):
+        # 2.1.1 (PRE-13 L2): nomacspoof turns the MAC checks off (the real address is in use on
+        # purpose), but IPv6 and shared mode are still enforced
         with open(os.path.join(self.tmp, "cmdline"), "w") as f:
             f.write("boot=live nomacspoof\n")
         dev = self.add_eth(DeviceState.ACTIVATED)
-        self.guard = subprocess.Popen([sys.executable, GUARD], env=self.env, stderr=subprocess.DEVNULL)
-        self.assertEqual(self.guard.wait(timeout=10), 0)
-        self.guard = None
+        self.start_guard()
+        self.assertIsNone(self.guard.poll(), "guard exited with nomacspoof")
+        get = self.add_conn("Cafe", "11111111-2222-3333-4444-888888888888",
+                            {"802-3-ethernet": {"assigned-mac-address": "permanent"}, "ipv4": {"method": "shared"}})
+        self.assertTrue(wait(lambda: get().get("ipv4", {}).get("method") == "auto"), "shared not reset: %s" % get())
+        self.assertEqual(get()["802-3-ethernet"].get("assigned-mac-address"), "permanent")
         self.assertEqual(self.state(dev), DeviceState.ACTIVATED)
+        time.sleep(0.5)
+        self.assertNotIn("ether saddr", open(self.nftf).read(), "egress filter installed with nomacspoof")
+        self.assertNotIn("MAC", self.flags())
 
 
 if __name__ == "__main__":

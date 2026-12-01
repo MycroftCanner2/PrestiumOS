@@ -31,7 +31,7 @@ EOF
       -e "s#/usr/bin/systemctl#$T/bin/systemctl#g" \
       -e "s#/run/prestium#$T/run/prestium#g" \
       -e "s#install -d -o root -g root -m 0755#mkdir -p#g" \
-      -e "s#chown root:user \"\$CF\" 2>/dev/null || chown root:root \"\$CF\"#true#" \
+      -e "s#chown root:root \"\$CF\"#true#" \
       "$SRC" > "$T/port.sh"
   sh "$T/port.sh" >/dev/null 2>"$T/err"; rc=$?
   if [ "$name" = success ]; then
@@ -47,4 +47,25 @@ EOF
 t success 0 right
 t ferm-reload-fails 1 right
 t getter-mismatch 0 wrong
+# 2.1.1 (PRE-13 M1): "stop" (i2pd's ExecStopPost) removes the port and password files and reloads a
+# running ferm (never starts one, never during shutdown); a failed reload exits non-zero, files still gone
+s_t() {  # name system-state reload_rc expect_rc expect_reload
+  local name=$1 st=$2 rrc=$3 erc=$4 erl=$5 T; T=$(mktemp -d)
+  mkdir -p "$T/run/prestium" "$T/bin"
+  echo 12345 > "$T/run/prestium/i2pd.port"; echo oldpass > "$T/run/prestium/i2pd-console.pass"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = is-system-running ] && { echo %s; exit 0; }\nexit %s\n' "$T" "$st" "$rrc" > "$T/bin/systemctl"
+  chmod +x "$T/bin/systemctl"
+  sed -e "s#/usr/bin/systemctl#$T/bin/systemctl#g" -e "s#/run/prestium#$T/run/prestium#g" "$SRC" > "$T/port.sh"
+  sh "$T/port.sh" stop >/dev/null 2>"$T/err"; rc=$?
+  rl=no; grep -qx 'try-reload-or-restart ferm.service' "$T/calls" 2>/dev/null && rl=yes
+  if [ "$rc" = "$erc" ] && [ "$rl" = "$erl" ] && [ ! -e "$T/run/prestium/i2pd.port" ] && [ ! -e "$T/run/prestium/i2pd-console.pass" ] \
+     && ! grep -qE '^(reload-or-restart|restart|start) ' "$T/calls" 2>/dev/null; then echo "OK   stop: $name (rc=$rc, ferm reload: $rl)"
+  else echo "FAIL stop: $name rc=$rc reload=$rl"; cat "$T/err" "$T/calls" 2>/dev/null; fail=1; fi
+  rm -rf "$T"
+}
+s_t running running 0 0 yes
+s_t reload-fails running 1 1 yes
+s_t shutdown stopping 0 0 no
+grep -qx 'ExecStopPost=+/usr/local/sbin/prestium-i2pd-port stop' "$HERE/../config/includes.chroot/etc/systemd/system/i2pd.service.d/prestium.conf" \
+  && echo "OK   i2pd's ExecStopPost runs the stop mode" || { echo "FAIL no ExecStopPost for the port"; fail=1; }
 exit $fail

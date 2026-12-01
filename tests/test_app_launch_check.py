@@ -74,37 +74,15 @@ for real in ("/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-sc
             "gajim: installed scanner %s not covered" % real)
 
 # --- local Firefox: no Wayland proxy ------------------------------------------------------------------
-LF = os.path.join(I, "usr/local/bin/prestium-localfox")
-lf = open(LF).read()
-chk(re.search(r"^MOZ_DISABLE_WAYLAND_PROXY=1; export MOZ_DISABLE_WAYLAND_PROXY$", lf, re.M) and
-    lf.index("MOZ_DISABLE_WAYLAND_PROXY=1") < lf.index("exec "),
-    "prestium-localfox: Wayland proxy off before Firefox starts", "prestium-localfox: Wayland proxy on")
+# 2.1.1 (PRE-13 H1): the Wayland broker starts it (as prestium-localweb) with that environment, through
+# /usr/local/lib/prestium/prestium-localfox-start; tests/test_localweb_broker.py runs that path
+BR = open(os.path.join(I, "usr/local/sbin/prestium-wl-broker")).read()
+ST = open(os.path.join(I, "usr/local/lib/prestium/prestium-localfox-start")).read()
+chk('"MOZ_DISABLE_WAYLAND_PROXY": "1"' in BR and "exec /opt/firefox/firefox " in ST and "MOZ_DISABLE_WAYLAND_PROXY" not in ST,
+    "prestium-localfox: Wayland proxy off (broker environment) when Firefox starts", "prestium-localfox: Wayland proxy on")
 prof = open(os.path.join(I, "etc/apparmor.d/opt.firefox.firefox")).read()
 chk("wayland-proxy" not in prof, "local Firefox profile: still no Wayland proxy socket",
     "local Firefox profile: a wayland-proxy rule appeared (the variable is the fix)")
-t = tempfile.mkdtemp(prefix="launchcheck-")
-try:  # run the real script with Firefox, sg and the shared files replaced by stand-ins
-    stub = os.path.join(t, "firefox")
-    with open(stub, "w") as f:
-        f.write('#!/bin/sh\necho "proxy=${MOZ_DISABLE_WAYLAND_PROXY:-unset}"\n')
-    os.chmod(stub, 0o755)
-    share = os.path.join(t, "share")
-    os.makedirs(os.path.join(share, "prestium-localfox"))
-    os.makedirs(os.path.join(share, "prestium-nssdb"))
-    for f in ("prestium-localfox/user.js", "prestium-nssdb/cert9.db", "prestium-nssdb/key4.db"):
-        open(os.path.join(share, f), "w").close()
-    s = lf.replace("/opt/firefox/firefox", stub).replace("/usr/local/share", share)
-    s = s.replace("exec sg prestium-localweb -c", "exec sh -c")
-    with open(os.path.join(t, "lf"), "w") as f:
-        f.write(s)
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(t, "home")}
-    os.makedirs(env["HOME"])
-    r = subprocess.run(["sh", os.path.join(t, "lf"), "http://127.0.0.1:7070/"], env=env,
-                       capture_output=True, text=True, timeout=20)
-    chk(r.stdout.strip() == "proxy=1", "prestium-localfox: Firefox gets MOZ_DISABLE_WAYLAND_PROXY=1",
-        "prestium-localfox: Firefox got %r (rc %d, %r)" % (r.stdout, r.returncode, r.stderr))
-finally:
-    shutil.rmtree(t)
 
 # --- Metadata Cleaner: no GVfs volume monitors ----------------------------------------------------------
 src = open(AC).read().replace('POLICY_DIR = "/usr/share/prestium/app-confine"', 'POLICY_DIR = %r' % POL)

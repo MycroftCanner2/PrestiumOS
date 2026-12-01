@@ -1,15 +1,19 @@
 # Prestium 2.0 r9: the local-only Firefox (/opt/firefox, "prestium-localfox") for Prestium's own
 # pages (I2P console, I2P Torrents, The Lounge: IRC (I2P) and IRC (Tor)), ENFORCED. Those pages show
 # content from the I2P and Tor networks (torrent names, IRC messages), so the browser is confined like
-# LibreWolf: its own profile, the shared ~/Downloads folder, read-only .torrent files in
-# ~/I2P Browser (2.1, for I2P Torrents), no other files in $HOME, no sudo or Prestium helpers, no Tor.
-# The firewall already limits it to 127.0.0.1 ports 7070, 7685, 9000 and 9010. Derived from the
-# LibreWolf profile.
+# LibreWolf: its own profile, no sudo or Prestium helpers, no Tor.
+# 2.1.1 (PRE-13 H1): it runs as the system user prestium-localweb (started by the Wayland broker as a
+# transient service with ProtectHome=yes), so its files are under /var/lib/prestium-localweb, it saves
+# to /var/lib/prestium-localweb-downloads (readable by "user"), and nothing in /home is visible to it
+# (the ~/Downloads, ~/Torrents and ~/I2P Browser rules of 2.1 are gone: add a .torrent from the file
+# manager, "Open With Torrents (I2P)", or "prestium-torrents FILE"). The firewall limits that uid to
+# 127.0.0.1 ports 7070, 7685, 9000 and 9010. Derived from the LibreWolf profile.
 # Not yet tested on a booted ISO.
 abi <abi/4.0>,
 include <tunables/global>
 
 @{localfox_dir}=/opt/firefox
+@{lw}=/var/lib/prestium-localweb
 
 profile prestium-localfox /opt/firefox/firefox{,-bin} {
   include <abstractions/base>
@@ -52,65 +56,19 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   /usr/local/share/prestium-nssdb/** r,
   /{usr/,}bin/{sh,dash,bash,uname,expr,dirname,basename} rix,
 
-  # profile (fixed: ~/.local/share/prestium-localfox, see /usr/local/bin/prestium-localfox)
-  owner @{HOME}/ r,
-  owner @{HOME}/.local/share/prestium-localfox/ rw,
-  owner @{HOME}/.local/share/prestium-localfox/** rwk,
-  owner @{HOME}/.cache/mozilla/ rw,
-  owner @{HOME}/.cache/mozilla/** rwk,
-  owner @{HOME}/.mozilla/ rw,
-  owner @{HOME}/.mozilla/** rwk,
-  # 2.0 r17: Firefox 147+ keeps profiles.ini/installs.ini under the XDG dirs when ~/.mozilla doesn't
-  # exist; without these it showed "Profile Missing" on the r16 ISO even with --profile.
-  owner @{HOME}/.config/ r,
-  owner @{HOME}/.config/mozilla/ rw,
-  owner @{HOME}/.config/mozilla/** rwk,
-  owner @{HOME}/.local/share/mozilla/ rw,
-  owner @{HOME}/.local/share/mozilla/** rwk,
-  deny @{HOME}/.local/share/prestium-localfox/**.so m,
-  deny @{HOME}/.librewolf/** rw,
-  owner @{HOME}/.cache/fontconfig/ rw,
-  owner @{HOME}/.cache/fontconfig/** rwkl,
-  owner @{HOME}/.cache/mesa_shader_cache/** rwk,
-  owner @{HOME}/.cache/mesa_shader_cache_db/** rwk,
-  owner @{HOME}/.config/gtk-3.0/ r,
-  owner @{HOME}/.config/gtk-3.0/** r,
-  owner @{HOME}/.config/gtk-2.0/** r,
-  owner @{HOME}/.config/ibus/** r,
-  owner @{HOME}/.cache/ibus/** rw,
-  owner @{HOME}/.Xauthority r,
-  owner @{HOME}/.icons/** r,
-  owner @{HOME}/.themes/** r,
-  owner @{HOME}/.local/share/recently-used.xbel* rw,
-  owner @{HOME}/.local/share/applications/ r,
-  owner @{HOME}/.local/share/applications/** r,
-  owner @{HOME}/.config/mimeapps.list r,
-  deny @{HOME}/.local/share/gvfs-metadata/** rw,
-  owner /run/user/[0-9]*/dconf/ rw,
-  owner /run/user/[0-9]*/dconf/user rwk,
-  owner @{HOME}/.config/dconf/user r,
+  # 2.1.1 (PRE-13 H1): its own home, /var/lib/prestium-localweb (0700): profiles/<page> (see
+  # /usr/local/lib/prestium/prestium-localfox-start), the broker's one-off pages in launch/, caches
+  owner @{lw}/ r,
+  owner @{lw}/** rwk,
+  deny @{lw}/**.so m,
   /etc/dconf/** r,   # 2.0 r17
+  # XDG_RUNTIME_DIR: the transient service's RuntimeDirectory (dconf)
+  owner /run/prestium-localfox-*/ rw,
+  owner /run/prestium-localfox-*/** rwk,
 
-  # the only user folder for saving and uploading files: the shared ~/Downloads (2.1, L-5);
-  # to upload a file, put it there
-  owner @{HOME}/Downloads/ rw,
-  owner @{HOME}/Downloads/* rwk,
-  # never write in the I2P Browser's or I2P Torrents' folders (the .torrent
-  # read in ~/I2P Browser below, and the read in ~/Torrents below, are the
-  # only exceptions: read-only, never write)
-  # ~/Torrents files are downloaded by i2pd (uid 2000, group i2ptorrents),
-  # so no "owner" qualifier and no read deny: the local Firefox may open
-  # (read) files there, e.g. a .torrent to add, but never write there.
-  @{HOME}/Torrents/ r,
-  @{HOME}/Torrents/** r,
-  deny "@{HOME}/Torrents/**" w,
-  # 2.1: I2P Torrents' "Add .torrent" picker can open .torrent files the I2P Browser downloaded:
-  # list ~/I2P Browser and its subfolders, read *.torrent there. Read-only, nothing else in
-  # that folder (the I2P Browser's other downloads stay unreadable), no write anywhere in it.
-  owner "@{HOME}/I2P Browser/" r,
-  owner "@{HOME}/I2P Browser/**/" r,
-  owner "@{HOME}/I2P Browser/**.[tT][oO][rR][rR][eE][nN][tT]" r,
-  owner @{HOME}/Desktop/ r,
+  # the only folder for saving files; "user" may read it (group user), never write
+  owner /var/lib/prestium-localweb-downloads/ rw,
+  owner /var/lib/prestium-localweb-downloads/* rwk,
 
   # temporary files (downloads in progress, sandbox, IPC)
   owner /tmp/ r,
@@ -194,8 +152,10 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   deny @{HOME}/.gnupg/** rw,
   deny @{HOME}/.ssh/** rw,
 
-  # 2.0 r10: the restricted Wayland socket only (see prestium-run)
-  /run/prestium-wl/[0-9]*/apps rw,
+  # 2.0 r10: a restricted Wayland socket only; 2.1.1 (PRE-13 H1): its own, for group prestium-localweb
+  # (see "localweb" in prestium-wl-broker)
+  /run/prestium-wl/[0-9]*/localweb/apps rw,
+  deny /run/prestium-wl/[0-9]*/apps rw,
   deny /run/user/[0-9]*/wayland-[0-9]* rw,
   deny /run/prestium-wl/broker rw,
   include <abstractions/prestium-no-admin>

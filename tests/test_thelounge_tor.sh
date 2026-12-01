@@ -168,17 +168,14 @@ grep -q 'tor: {name: "thelounge-tor", home: "/var/lib/thelounge-tor", template: 
 
 ## launcher, local-only Firefox, menu
 IRC=$I/usr/local/bin/prestium-irc
-grep -qxF '  tor) N="IRC (Tor)"; SVC=thelounge-tor.service; PORT=9010; TOK=/run/prestium-thelounge-tor-launch/token ;;' "$IRC" && ok "prestium-irc tor: service, port, token" || bad "prestium-irc tor"
-mkdir -p "$T/home" "$T/run"; tok=$(head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n'); echo "$tok" > "$T/run/token"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s/argv; cat "${1#file://}" > %s/page\n' "$T" "$T" > "$T/localfox"; chmod 755 "$T/localfox"
-printf '#!/bin/sh\necho "$@" >> %s/systemctl.log; exit 0\n' "$T" > "$T/systemctl"; chmod 755 "$T/systemctl"
-sed "s#/run/prestium-thelounge-tor-launch/token#$T/run/token#; s#/usr/local/bin/prestium-localfox#$T/localfox#; s#( sleep 120;#( sleep 1;#" "$IRC" > "$T/irc"
-HOME=$T/home PATH=$T:/usr/bin:/bin sh "$T/irc" tor >/dev/null 2>&1
-grep -q "127.0.0.1:9010/packages/thelounge-prestium-autologin/autologin.html#$tok" "$T/page" 2>/dev/null && ok "prestium-irc tor: one-off page to 127.0.0.1:9010" || bad "prestium-irc tor page"
-grep -q "$tok" "$T/argv" 2>/dev/null && bad "token in localfox's argv" || ok "prestium-irc tor: token not in the command line"
-grep -q 'thelounge-tor.service' "$T/systemctl.log" 2>/dev/null && ok "prestium-irc tor: checks thelounge-tor.service" || bad "prestium-irc tor service check"
-HOME=$T/home PATH=$T:/usr/bin:/bin sh "$T/irc" bogus >/dev/null 2>&1; [ $? = 2 ] && ok "prestium-irc: unknown instance refused" || bad "prestium-irc bogus"
-grep -q 'http://127.0.0.1:9000/\*|http://127.0.0.1:9010/\*) ;;' "$I/usr/local/bin/prestium-localfox" && ok "prestium-localfox: allows 127.0.0.1:9010" || bad "localfox 9010"
+# 2.1.1 (PRE-13 H1): prestium-irc only names the page; the broker checks the service and the token and
+# opens the one-off page in the local-only Firefox (run in tests/test_localweb_broker.py)
+grep -qxF '  tor) PAGE=irc-tor ;;' "$IRC" && ok "prestium-irc tor: page irc-tor" || bad "prestium-irc tor"
+B=$I/usr/local/sbin/prestium-wl-broker
+grep -qF '"irc-tor": (9010, _test_env("PRESTIUM_WL_LOUNGE_TOR_TOKEN", "/run/prestium-thelounge-tor-launch/token"), "thelounge-tor.service")' "$B" \
+  && ok "broker: irc-tor is 127.0.0.1:9010, its token, thelounge-tor.service" || bad "broker irc-tor"
+HOME=$T/home PATH=$T:/usr/bin:/bin sh "$IRC" bogus >/dev/null 2>&1; [ $? = 2 ] && ok "prestium-irc: unknown instance refused" || bad "prestium-irc bogus"
+grep -q 'http://127.0.0.1:9010/\*) PAGE=irc-tor ;;' "$I/usr/local/bin/prestium-localfox" && ok "prestium-localfox: 127.0.0.1:9010 is IRC (Tor)" || bad "localfox 9010"
 M=$I/etc/xdg/labwc/menu.xml
 python3 - "$M" <<'PY' && ok "menu: Communication has IRC (I2P) and IRC (Tor), same icon" || bad "menu entries"
 import sys, xml.etree.ElementTree as E

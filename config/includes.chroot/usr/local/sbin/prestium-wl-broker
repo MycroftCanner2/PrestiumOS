@@ -33,6 +33,17 @@ start in turn is restricted again. Requests (one line on /run/prestium-wl/broker
   i2p-reseed [--file PATH] reseed I2P over Tor, or from a .su3 file read as the user: confirmed the same
                      way, then prestium-i2p-reseed runs as root; "progress LINE" lines, then "ok rc 0"
                      or "error rc N" / "error cancelled" (security review F-07; no sudo rule)
+  localweb PAGE      open one of Prestium's local pages in the local-only Firefox: console | torrents |
+                     irc-i2p | irc-tor (2.1.1, PRE-13 H1). The browser runs as the system user
+                     prestium-localweb (the only uid the firewall lets reach 127.0.0.1:7070/7685/9000/9010),
+                     as its own transient service, on a second restricted socket
+                     /run/prestium-wl/<uid>/localweb/apps (group prestium-localweb). The console
+                     password and The Lounge's sign-in token are read here (root) and reach the browser
+                     in a one-off page in its own private directory, never in a command line. "ok ..."
+                     or "error ..."
+  torrent-add magnet:?... | torrent-add --file PATH   add a torrent to I2P Torrents after the person at
+                     the screen confirms; the file is read as the user, the RPC call is made as
+                     prestium-localweb (2.1.1, PRE-13 H1)
   osk                toggle the on-screen keyboard (wvkbd)
   display-settings   output settings (wdisplays)
   scale              apply ~/.config/prestium/scale to every output (wlr-randr)
@@ -48,7 +59,7 @@ with an empty, root-owned XDG_CONFIG_HOME/XDG_DATA_HOME and fixed config files, 
 apps can write can't change what they do.
 """
 import array, grp, json, os, pwd, re, signal, socket, socketserver, stat, struct, subprocess
-import shlex, sys, syslog, threading, time, unicodedata
+import base64, secrets, shlex, sys, syslog, threading, time, unicodedata
 
 def _test_env(name, default, _installed="/usr/local/sbin/prestium-wl-broker"):
     """2.1 (audit I-1): the PRESTIUM_* overrides are for the test suite, which runs this file from the
@@ -91,6 +102,23 @@ SET_CLOCK = _test_env("PRESTIUM_WL_SET_CLOCK", "/usr/local/sbin/prestium-set-clo
 I2P_RESEED = _test_env("PRESTIUM_WL_I2P_RESEED", "/usr/local/sbin/prestium-i2p-reseed")
 CLOCK_RE = re.compile(r"\A([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\Z")
 RESEED_PATH_RE = re.compile(r"\A/[^\x00-\x1f\x7f]{1,4000}\Z")
+# 2.1.1 (PRE-13 H1): the local-only Firefox, as its own system user (see "localweb" above)
+LOCALWEB_USER = _test_env("PRESTIUM_WL_LOCALWEB_USER", "prestium-localweb")
+LOCALWEB_HOME = _test_env("PRESTIUM_WL_LOCALWEB_HOME", "/var/lib/prestium-localweb")
+LOCALFOX_START = _test_env("PRESTIUM_WL_LOCALFOX_START", "/usr/local/lib/prestium/prestium-localfox-start")
+TORRENT_ADD = _test_env("PRESTIUM_WL_TORRENT_ADD", "/usr/local/lib/prestium/prestium-localweb-torrent-add")
+CONSOLE_PASS = _test_env("PRESTIUM_WL_CONSOLE_PASS", "/run/prestium/i2pd-console.pass")
+TORRENTS_URL = _test_env("PRESTIUM_WL_TORRENTS_URL", "/run/prestium-torrents/url")
+LOUNGE = {"irc-i2p": (9000, _test_env("PRESTIUM_WL_LOUNGE_TOKEN", "/run/prestium-thelounge-launch/token"), "thelounge.service"),
+          "irc-tor": (9010, _test_env("PRESTIUM_WL_LOUNGE_TOR_TOKEN", "/run/prestium-thelounge-tor-launch/token"), "thelounge-tor.service")}
+LOCALWEB_PAGES = ("console", "torrents", "irc-i2p", "irc-tor")
+LOCALWEB_URL_RE = re.compile(r"\Ahttp://(i2pd:[A-Za-z0-9_-]{8,64}@)?127\.0\.0\.1:(7070|7685|9000|9010)/[A-Za-z0-9/._#-]{0,300}\Z")
+CONSOLE_PASS_RE = re.compile(r"\A[A-Za-z0-9_-]{8,64}\Z")
+TORRENTS_URL_RE = re.compile(r"\Ahttp://127\.0\.0\.1:7685/[A-Za-z0-9_-]{8,128}/\Z")
+LOUNGE_TOKEN_RE = re.compile(r"\A[0-9a-f]{128}\Z")
+MAGNET_RE = re.compile(r"\Amagnet:\?[\x21-\x7e]{1,4000}\Z")
+TORRENT_MAX = 8 * 1024 * 1024       # bytes of one .torrent file
+LAUNCH_PAGE_TTL = 120               # seconds the one-off launch page stays
 RESEED_BUDGET = 900                 # seconds: several reseed servers over Tor, then an i2pd restart
 TOR_STATE_DIR = _test_env("PRESTIUM_WL_TOR_STATE", "/run/prestium")   # tor-mode.json, tor-mode.prev/state
 TOR_TITLES = {"direct": "Direct connection", "snowflake": "Snowflake", "webtunnel": "WebTunnel bridges",
@@ -267,6 +295,8 @@ class Session:
         self.empty = os.path.join(self.dir, "empty")
         self.labwc = None; self.labwc_start = None
         self.ctx_conn = None; self.close_w = None
+        self.lw_dir = os.path.join(self.dir, "localweb"); self.lw_apps = os.path.join(self.lw_dir, "apps")
+        self.lw_close_w = None
         self.kids = {}; self.lock = threading.Lock(); self.pw_busy = threading.Lock()
         self.i2p_busy = threading.Lock(); self.tor_busy = threading.Lock()
         self.clock_busy = threading.Lock(); self.reseed_busy = threading.Lock()
@@ -330,11 +360,52 @@ class Session:
             c.send(ctx, 2, wstring("prestium-apps"))
             c.send(ctx, 3, wstring(str(self.uid)))
             c.send(ctx, 4)
+            # 2.1.1 (PRE-13 H1): a second restricted listener for the local-only Firefox, which runs as
+            # prestium-localweb and so can't open the apps socket (group "user"); only that group may
+            # open this one. Skipped (logged) without that group.
+            try:
+                lw = self.localweb_listener(c, mgr)
+            except (OSError, RuntimeError) as e:
+                lw = None
+                log("uid %d: no socket for the local-only Firefox: %s" % (self.uid, e), crit=True)
             c.roundtrip()
             lis.close(); os.close(close_r)
+            if lw:
+                os.close(lw[0]); self.lw_close_w = lw[1]
             self.ctx_conn, self.close_w = c, close_w   # the context lives while close_w is open
             log("uid %d: full Wayland socket locked, restricted socket %s ready" % (self.uid, self.apps))
             return "ok started"
+
+    def localweb_listener(self, c, mgr):
+        """The local-only Firefox's restricted socket: /run/prestium-wl/<uid>/localweb/apps, the directory
+        root:prestium-localweb 0750, the socket 0660. Returns (close_r, close_w) or None."""
+        try:
+            lgid = grp.getgrnam(LOCALWEB_USER).gr_gid
+        except KeyError:
+            log("uid %d: no group %s, no socket for the local-only Firefox" % (self.uid, LOCALWEB_USER), crit=True)
+            return None
+        os.makedirs(self.lw_dir, mode=0o750, exist_ok=True)
+        st = os.lstat(self.lw_dir)
+        if not stat.S_ISDIR(st.st_mode):
+            raise RuntimeError("%s is not a directory" % self.lw_dir)
+        os.chown(self.lw_dir, 0, lgid); os.chmod(self.lw_dir, 0o750)
+        try:
+            os.unlink(self.lw_apps)
+        except FileNotFoundError:
+            pass
+        lis = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old = os.umask(0o177); lis.bind(self.lw_apps); os.umask(old)
+        os.chown(self.lw_apps, 0, lgid); os.chmod(self.lw_apps, 0o660)
+        lis.listen(16)
+        close_r, close_w = os.pipe()
+        ctx = c.new_id()
+        c.send(mgr, 1, struct.pack("=I", ctx), fds=(lis.fileno(), close_r))
+        c.send(ctx, 1, wstring("org.prestium.localweb"))
+        c.send(ctx, 2, wstring("prestium-localfox"))
+        c.send(ctx, 3, wstring(str(self.uid)))
+        c.send(ctx, 4)
+        lis.close()
+        return close_r, close_w
 
     def stop_locked(self):
         for p in list(self.kids.values()):
@@ -345,12 +416,23 @@ class Session:
         self.kids.clear()
         if self.close_w is not None:
             os.close(self.close_w); self.close_w = None
+        if getattr(self, "lw_close_w", None) is not None:
+            os.close(self.lw_close_w); self.lw_close_w = None
+            # the local-only Firefox lost its socket; stop its services too (they are not ours to wait for)
+            if TOR_RUNNER:
+                try:
+                    subprocess.Popen(["systemctl", "stop", "--no-block", "prestium-localfox-*.service"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    pass
         if self.ctx_conn is not None:
             self.ctx_conn.s.close(); self.ctx_conn = None
-        try:
-            os.unlink(self.apps)
-        except OSError:
-            pass
+        for f in (self.apps, getattr(self, "lw_apps", None)):
+            try:
+                if f:
+                    os.unlink(f)
+            except OSError:
+                pass
         self.labwc = self.labwc_start = None
 
     def env(self, extra=None):
@@ -634,6 +716,145 @@ class Session:
             self.reseed_busy.release()
         log("uid %d: I2P reseed finished, exit %d" % (self.uid, rc), crit=rc != 0)
         return ("ok rc 0" if rc == 0 else "error rc %d" % rc)
+
+    # ---------------- 2.1.1 (PRE-13 H1): the local-only Firefox as prestium-localweb ----------------
+
+    def _as_localweb(self, lw, argv, **kw):
+        """Run argv as prestium-localweb (no supplementary groups), never as root: what it writes lands
+        in that user's own directory, so a link planted there can't make root write elsewhere."""
+        ids = dict(user=lw.pw_uid, group=lw.pw_gid, extra_groups=[]) if os.geteuid() == 0 else {}
+        return subprocess.run(argv, env={"PATH": "/usr/bin:/bin", "HOME": lw.pw_dir}, cwd="/",
+                              capture_output=True, timeout=20, **ids, **kw)
+
+    def localweb_url(self, page):
+        """The page's URL with its secret, or "error ..." (read as root: the files are root's)."""
+        if page == "console":
+            try:
+                pw = open(CONSOLE_PASS).read(100).strip()
+            except OSError:
+                pw = ""
+            return "http://i2pd:%s@127.0.0.1:7070/" % pw if CONSOLE_PASS_RE.match(pw) else "http://127.0.0.1:7070/"
+        if page == "torrents":
+            try:
+                b = open(TORRENTS_URL).read(300).strip().rstrip("/") + "/"
+            except OSError:
+                return "error Torrents (I2P) isn't ready yet; wait for I2P, then try again"
+            return b + "web/" if TORRENTS_URL_RE.match(b) else "error the torrent client's address is invalid"
+        port, tokf, unit = LOUNGE[page]
+        if TOR_RUNNER and subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode != 0:
+            return "error The Lounge service is not running. Wait a moment after boot, then try again."
+        try:
+            t = open(tokf).read(300).strip()
+        except OSError:
+            t = ""
+        if not LOUNGE_TOKEN_RE.match(t):
+            return "error The Lounge sign-in token is missing or invalid. Wait a few seconds, then try again."
+        return "http://127.0.0.1:%d/packages/thelounge-prestium-autologin/autologin.html#%s" % (port, t)
+
+    def localweb(self, page):
+        if page not in LOCALWEB_PAGES:
+            return "error unknown page"
+        try:
+            lw = pwd.getpwnam(LOCALWEB_USER)
+        except KeyError:
+            return "error there is no %s user on this system" % LOCALWEB_USER
+        if not os.path.exists(self.lw_apps):
+            return "error the local-only browser has no Wayland socket (log out and in again)"
+        unit = "prestium-localfox-%s" % page
+        if TOR_RUNNER and subprocess.run(["systemctl", "is-active", "--quiet", unit + ".service"]).returncode == 0:
+            return "ok already open"
+        url = self.localweb_url(page)
+        if url.startswith("error"):
+            return url
+        if not LOCALWEB_URL_RE.match(url):
+            return "error invalid page address"
+        # one-off page in prestium-localweb's own 0700 directory: the secret is never in a command line
+        d = os.path.join(LOCALWEB_HOME, "launch")
+        name = secrets.token_hex(16) + ".html"
+        html = ('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+                '<title>Prestium</title>\n<script>location.replace("%s");</script>\n' % url)
+        r = self._as_localweb(lw, ["/bin/sh", "-c", 'umask 077; mkdir -p "$1" && chmod 700 "$1" && '
+                                   'find "$1" -maxdepth 1 -type f -name "*.html" -mmin +2 -delete; '
+                                   'cat > "$1/$2"', "sh", d, name], input=html.encode())
+        if r.returncode != 0:
+            return "error could not write the launch page"
+        path = os.path.join(d, name)
+        tm = threading.Timer(LAUNCH_PAGE_TTL, lambda: self._as_localweb(lw, ["rm", "-f", "--", path])); tm.daemon = True; tm.start()
+        env = {"HOME": lw.pw_dir, "USER": lw.pw_name, "LOGNAME": lw.pw_name, "PATH": "/usr/bin:/bin",
+               "LANG": "C.UTF-8", "XDG_RUNTIME_DIR": "/run/" + unit, "WAYLAND_DISPLAY": self.lw_apps,
+               "XDG_SESSION_TYPE": "wayland", "GDK_BACKEND": "wayland", "MOZ_ENABLE_WAYLAND": "1",
+               # no Wayland proxy (its socket is not in the AppArmor profile), no session bus at all
+               # (no AT-SPI: the user's programs can't drive this browser), no accessibility
+               "MOZ_DISABLE_WAYLAND_PROXY": "1", "DBUS_SESSION_BUS_ADDRESS": "disabled:",
+               "NO_AT_BRIDGE": "1", "GTK_A11Y": "none"}
+        argv = [LOCALFOX_START, page, path]
+        if TOR_RUNNER:
+            argv = [TOR_RUNNER, "--quiet", "--collect", "--service-type=exec", "--unit", unit,
+                    "-p", "Description=Prestium: local-only Firefox (%s)" % page,
+                    "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER,
+                    "-p", "RuntimeDirectory=" + unit, "-p", "RuntimeDirectoryMode=0700",
+                    "-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "UMask=0027",
+                    "-p", "WorkingDirectory=" + lw.pw_dir] + \
+                   ["--setenv=%s=%s" % kv for kv in sorted(env.items())] + ["--"] + argv
+            r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            if r.returncode != 0:
+                log("uid %d: local-only Firefox (%s) did not start: %s" % (self.uid, page, printable(r.stderr, 300)), crit=True)
+                return "error the local-only Firefox did not start"
+        else:   # tests
+            subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        log("uid %d: local-only Firefox opened (%s)" % (self.uid, page))
+        return "ok opened"
+
+    def torrent_add(self, raw, pid=0):
+        """Add a magnet link or a .torrent file (read as the user) to I2P Torrents, after the person at
+        the screen confirms. The RPC call is made as prestium-localweb: "user" can't reach 7685."""
+        if raw.startswith("--file "):
+            path = raw[len("--file "):]
+            if not RESEED_PATH_RE.match(path) or "/../" in path + "/":
+                return "error invalid file name"
+            ids = dict(user=self.uid, group=self.gid, extra_groups=self.groups) if os.geteuid() == 0 else {}
+            try:
+                r = subprocess.run(["head", "-c", str(TORRENT_MAX + 1), "--", path], capture_output=True,
+                                   timeout=30, env={"PATH": "/usr/bin:/bin"}, cwd="/", stdin=subprocess.DEVNULL, **ids)
+            except (OSError, subprocess.SubprocessError):
+                return "error could not read the file"
+            data = r.stdout
+            if r.returncode != 0 or not data:
+                return "error could not read the file"
+            if len(data) > TORRENT_MAX or not data.startswith(b"d"):
+                return "error not a .torrent file (or larger than 8 MB)"
+            args, what = {"metainfo": base64.b64encode(data).decode()}, "the file\n\n%s" % printable(path, 300)
+        elif MAGNET_RE.match(raw):
+            args, what = {"filename": raw}, "the magnet link\n\n%s" % printable(raw, 300)
+        else:
+            return "error invalid request"
+        try:
+            base = open(TORRENTS_URL).read(300).strip().rstrip("/") + "/"
+        except OSError:
+            base = ""
+        if not TORRENTS_URL_RE.match(base):
+            return "error Torrents (I2P) isn't ready yet; wait for I2P, then try again"
+        rc, _ = self.dialog(["zenity", "--question", "--no-markup", "--width", "460", "--title", "Torrents (I2P)",
+                             "--icon", "i2pd", "--ok-label", "Add", "--cancel-label", "Cancel", "--text",
+                             "Add %s\n\nto I2P Torrents? It downloads over I2P into ~/Torrents.\n\nAsked for by: %s"
+                             % (what, requester(pid))])
+        if rc != 0:
+            return "error cancelled"
+        body = json.dumps({"base": base, "arguments": args})
+        argv = [TORRENT_ADD]
+        if TOR_RUNNER:
+            argv = [TOR_RUNNER, "--quiet", "--pipe", "--wait", "--collect", "--service-type=exec",
+                    "--unit", "prestium-torrent-add-%d" % time.time_ns(), "-p", "Description=Prestium: add a torrent",
+                    "-p", "User=" + LOCALWEB_USER, "-p", "Group=" + LOCALWEB_USER, "-p", "RuntimeMaxSec=120",
+                    "-p", "PrivateTmp=yes", "-p", "ProtectHome=yes", "-p", "NoNewPrivileges=yes", "--"] + argv
+        try:
+            r = subprocess.run(argv, input=body, capture_output=True, text=True, timeout=150)
+        except (OSError, subprocess.SubprocessError) as e:
+            return "error the torrent client did not answer (%s)" % e.__class__.__name__
+        last = (r.stdout.strip().splitlines() or [""])[-1]
+        log("uid %d: torrent add: exit %d" % (self.uid, r.returncode), crit=r.returncode != 0)
+        return "ok added" if r.returncode == 0 else "error " + printable(last or "the torrent was not added", 300)
 
     def tor_mode(self, cmd, raw="", pid=0, emit=None):
         """2.1 (review: Tor retarget without confirmation): Tor's connection changes only after the person
@@ -941,6 +1162,10 @@ def dispatch(uid, cmd, pid=0, emit=None):
     if cmd.startswith("tor-mode "):
         sub, _, raw = cmd[len("tor-mode "):].partition(" ")
         return s.tor_mode(sub, raw, pid, emit)
+    if cmd.startswith("localweb "):
+        return s.localweb(cmd[len("localweb "):])
+    if cmd.startswith("torrent-add "):
+        return s.torrent_add(cmd[len("torrent-add "):], pid)
     if cmd == "scale":
         return s.scale()
     if cmd in ("screenshot", "screenshot-area"):

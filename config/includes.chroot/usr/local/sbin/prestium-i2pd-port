@@ -19,6 +19,12 @@
 # file, 0600; anything else (a symlink, a directory or FIFO, another owner) is refused, and umask 077
 # makes a missing one 0600 too. flock(2) works on any open file, so a lock file another user could
 # open would let that user hold i2pd's start (and Apply) up.
+# 2.1.1 (PRE-13 M1): "prestium-i2pd-port stop" is i2pd's ExecStopPost: it removes the port and console
+# password files and reloads ferm (if ferm is running and the system is not shutting down), so the
+# inbound rule closes when i2pd stops. Before, the port stayed open until the next start, and a program
+# of the user could bind it and take connections from I2P peers. ferm.conf also drops anything sent from
+# that port by another uid, so even a stale rule (failed reload) serves nobody else. Fail closed: the
+# files are removed even when the lock or the reload fails, and a failure is logged and exits non-zero.
 set -e
 umask 077
 SAFE=/usr/local/lib/prestium/safefile
@@ -33,6 +39,22 @@ if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && { [ ! -f "$LOCK" ] || [ ! -O "$LOCK" ];
 fi
 exec 9>>"$LOCK"
 chmod 0600 "$LOCK"
+if [ "${1:-}" = stop ]; then
+  rc=0
+  flock -w 10 9 || { logger -p daemon.err -t prestium-i2pd-port "stop: config lock busy for 10 s; closing the port anyway" 2>/dev/null || :; }
+  had=0; [ -e /run/prestium/i2pd.port ] && had=1
+  rm -f /run/prestium/i2pd.port /run/prestium/i2pd-console.pass || rc=1
+  st=$(/usr/bin/systemctl is-system-running 2>/dev/null || :)
+  if [ "$had" = 1 ] && [ "$st" != stopping ]; then
+    # try-reload-or-restart: never starts a stopped ferm (its ExecStop already left drop-all)
+    timeout 60 /usr/bin/systemctl try-reload-or-restart ferm.service || {
+      rc=1
+      echo "prestium-i2pd-port: stop: ferm reload failed; the old inbound rule may stay until the next reload (only i2pd may send from that port)" >&2
+      logger -p daemon.err -t prestium-i2pd-port "stop: ferm reload failed; i2pd's old port may stay open inbound" 2>/dev/null || :
+    }
+  fi
+  exit $rc
+fi
 if ! flock -w 10 9; then
   lockfail "i2pd's configuration stayed locked for 10 s (I2P Connection Assistant?); nothing changed, i2pd not started"
 fi
@@ -119,9 +141,10 @@ chmod 0644 "$PF"
 mv -f "$PF" /run/prestium/i2pd.port
 CF=$(mktemp /run/prestium/.i2pd-console.pass.XXXXXX)
 printf '%s\n' "$CPASS" > "$CF"
-# readable by live user (localfox launcher) and root; not world
-chown root:user "$CF" 2>/dev/null || chown root:root "$CF"
-chmod 0640 "$CF"
+# 2.1.1 (PRE-13 H1): root only. The Wayland broker reads it when it opens the console in the
+# local-only Firefox; before, "user" could read it (group user, 0640).
+chown root:root "$CF"
+chmod 0600 "$CF"
 mv -f "$CF" /run/prestium/i2pd-console.pass
 
 # Blocking ferm reload so the rule is in place before i2pd starts. Safe inside i2pd's start

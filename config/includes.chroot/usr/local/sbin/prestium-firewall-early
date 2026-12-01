@@ -15,12 +15,20 @@ for t in iptables-legacy ip6tables-legacy; do
   $t -w -F || err "$t -F failed"
   $t -w -X || err "$t -X failed"
   $t -w -A INPUT -i lo -j ACCEPT || err "$t: loopback INPUT rule failed"
-  $t -w -A OUTPUT -o lo -j ACCEPT || err "$t: loopback OUTPUT rule failed"
+  # 2.1.1 (PRE-13 L1): on loopback only root may open connections (replies on connections root opened
+  # pass as ESTABLISHED). Before, every uid could reach every local service until ferm loaded, and again
+  # after ferm stopped: e.g. the user's programs the i2pd console or the torrent RPC. If the owner or
+  # state module can't be loaded the rule is missing and loopback stays closed for everyone (fail closed).
+  $t -w -A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT || err "$t: loopback OUTPUT rule (root) failed"
+  $t -w -A OUTPUT -o lo -m state --state ESTABLISHED -j ACCEPT || err "$t: loopback OUTPUT rule (established) failed"
   if ! r=$($t -w -S 2>/dev/null); then err "$t -S failed: cannot confirm drop-all"; continue; fi
   for c in INPUT OUTPUT FORWARD; do
     printf '%s\n' "$r" | grep -qx -- "-P $c DROP" || err "$t: $c policy is not DROP"
   done
   printf '%s\n' "$r" | grep -qx -- "-A INPUT -i lo -j ACCEPT" || err "$t: loopback INPUT rule missing"
-  printf '%s\n' "$r" | grep -qx -- "-A OUTPUT -o lo -j ACCEPT" || err "$t: loopback OUTPUT rule missing"
+  printf '%s\n' "$r" | grep -qx -- "-A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT" || err "$t: loopback OUTPUT rule (root) missing"
+  printf '%s\n' "$r" | grep -qx -- "-A OUTPUT -o lo -m state --state ESTABLISHED -j ACCEPT" || err "$t: loopback OUTPUT rule (established) missing"
+  # nothing else may accept on OUTPUT (the old blanket loopback rule in particular)
+  [ "$(printf '%s\n' "$r" | grep -c -- '^-A OUTPUT ')" = 2 ] || err "$t: unexpected OUTPUT rules"
 done
 exit $rc

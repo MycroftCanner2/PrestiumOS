@@ -14,14 +14,23 @@ address) would make NetworkManager put the card's real address back. This root s
     with the permanent address as source, so data frames can't leak it even in the moment before
     (2) acts. (Wi-Fi management frames don't pass netfilter; (1) and (2) cover those.)
 
-Boot option "nomacspoof" turns MAC spoofing off on purpose; then this service does nothing.
+2.1.1 (PRE-13 L2): it also keeps every connection off IPv6 and out of NetworkManager's "shared" mode:
+ 4. a connection whose ipv6.method is anything but "disabled" (NetworkManager fills in "auto" for a
+    connection made without an IPv6 setting, and "auto" turns IPv6 back on for the device, in spite of
+    the sysctl) is quietly set back to "disabled" and reapplied on an active device (disconnected if
+    that fails; ip6tables drops all IPv6 meanwhile);
+ 5. a connection set to share this computer's network (ipv4.method or ipv6.method "shared": a DHCP
+    server, forwarding and NAT for other devices) is set back to "auto"/"disabled", disconnected and
+    flagged, like a MAC change. NetworkManager's own firewall rules are off too (firewall-backend=none).
+
+Boot option "nomacspoof" turns MAC spoofing off on purpose; then this service checks only (4) and (5).
 
 quick_qubes: a Xen paravirtual network card (on the "xen" bus; every NIC of a Qubes OS HVM) with an
 address in Qubes OS's range (00:16:3e:5e:6c:xx, security review F-09) keeps the address the host
 assigned, as in prestium-spoof-mac: the host only delivers frames to that address, and in Qubes OS it
 never leaves the computer. A Xen card with any other address (XCP-ng, a plain Xen host with bridged
 networking, where the host's address would reach the LAN) is handled like any other card. Such a device gets no egress filter and is not disconnected
-for using its permanent address; connection settings are still checked (1) for every device.
+for using its permanent address; connection settings are still checked ((1), (4), (5)) for every device.
 """
 import os, re, subprocess, sys, syslog
 
@@ -80,9 +89,46 @@ def mac_violations(settings):
             out.append((s, "generate-mac-address-mask set"))
     return out
 
-def fixed_settings(settings):
-    """Copy of settings with every MAC setting back to the Prestium default."""
+IP6_OK = ("disabled",)
+IP6_DROP = ("addresses", "address-data", "gateway", "routes", "route-data", "dns", "dns-search", "dns-options")
+NO_IP_TYPES = ("loopback",)   # NetworkManager's own "lo" profile (127.0.0.1/8, ::1/128) is left alone
+
+def _ctype(settings):
+    return str((settings.get("connection") or {}).get("type") or "")
+
+def shared_violations(settings):
+    """2.1.1 (PRE-13 L2): (setting, reason) for each IP setting in NetworkManager's "shared" mode."""
+    out = []
+    if _ctype(settings) in NO_IP_TYPES:
+        return out
+    for s in ("ipv4", "ipv6"):
+        if str((settings.get(s) or {}).get("method") or "") == "shared":
+            out.append((s, "%s.method=shared" % s))
+    return out
+
+def ipv6_violations(settings):
+    """2.1.1 (PRE-13 L2): (setting, reason) when ipv6.method is set and not "disabled" ("shared" is
+    reported by shared_violations as well). A missing method means the configured default, disabled."""
+    if _ctype(settings) in NO_IP_TYPES:
+        return []
+    m = (settings.get("ipv6") or {}).get("method")
+    if m is not None and str(m) not in IP6_OK:
+        return [("ipv6", "ipv6.method=%s" % m)]
+    return []
+
+def fixed_settings(settings, macs=True):
+    """Copy of settings with every MAC setting back to the Prestium default (unless macs is False),
+    IPv6 disabled and no shared mode."""
     new = {k: dict(v) for k, v in settings.items()}
+    if _ctype(new) not in NO_IP_TYPES:
+        if str((new.get("ipv4") or {}).get("method") or "") == "shared":
+            new["ipv4"]["method"] = "auto"
+        if ipv6_violations(new):
+            for k in IP6_DROP:
+                new["ipv6"].pop(k, None)
+            new["ipv6"]["method"] = "disabled"
+    if not macs:
+        return new
     for s in MAC_SETTINGS:
         sec = new.get(s)
         if sec is None:
@@ -181,9 +227,11 @@ def landlock():
 
 def main():
     landlock()
-    if "nomacspoof" in open(_test_env("PRESTIUM_CMDLINE", "/proc/cmdline")).read().split():
-        log("boot option nomacspoof: MAC guard disabled")
-        return 0
+    # 2.1.1 (PRE-13 L2): with nomacspoof only the MAC checks are off; IPv6 and shared mode are still
+    # enforced (the unit no longer has ConditionKernelCommandLine=!nomacspoof)
+    macs = "nomacspoof" not in open(_test_env("PRESTIUM_CMDLINE", "/proc/cmdline")).read().split()
+    if not macs:
+        log("boot option nomacspoof: MAC checks off; IPv6 and shared-mode checks stay on")
     import gi
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
@@ -221,13 +269,21 @@ def main():
             return
         raw = v.get_child_value(0)
         settings = raw.unpack()
-        bad = mac_violations(settings)
-        if not bad:
+        macbad = mac_violations(settings) if macs else []
+        bad = macbad + shared_violations(settings)
+        v6 = [x for x in ipv6_violations(settings) if x not in bad and "ipv6.method=shared" not in x[1]]
+        if not bad and not v6:
             return
         cid = settings.get("connection", {}).get("id", path)
-        why = ("The network connection \"%s\" was set to use another MAC address (%s). Prestium put "
-               "it back to the spoofed address and disconnected it. If you didn't change this, a "
-               "program may be trying to reveal your real address." % (cid, ", ".join(r for _, r in bad)))
+        what = []
+        if macbad:
+            what.append("use another MAC address")
+        if len(bad) > len(macbad):
+            what.append("share this computer's network with other devices")
+        why = ("The network connection \"%s\" was set to %s (%s). Prestium put it back (%s) and "
+               "disconnected it. If you didn't change this, a program may be trying to reveal your real "
+               "address." % (cid, " and to ".join(what), ", ".join(r for _, r in bad),
+                             "spoofed address, no sharing, no IPv6" if macbad else "no sharing, no IPv6"))
         # rebuild with secrets, so rewriting the connection doesn't drop the Wi-Fi password
         secrets = []
         for sname in SECRET_SETTINGS:
@@ -238,12 +294,33 @@ def main():
                                         GLib.VariantType("(a{sa{sv}})")).get_child_value(0))
                 except GLib.Error:
                     pass
-        full = repaired_variant(raw, secrets)
+        full = repaired_variant(raw, secrets, macs=macs)
+        if not bad:
+            # 2.1.1 (PRE-13 L2): IPv6 only (e.g. "auto", which NetworkManager fills in for a new
+            # connection): set back quietly, then reapplied on the device; disconnected if that fails
+            try:
+                call(path, NM + ".Settings.Connection", "Update", GLib.Variant.new_tuple(full))
+                log("connection %s: IPv6 set back to disabled (%s)" % (cid, v6))
+            except GLib.Error as e:
+                log("connection %s: IPv6 reset failed: %s" % (cid, e.message), crit=True)
+                for dev in active_devices_for(path):
+                    disconnect(dev, "The network connection \"%s\" was set to use IPv6 and Prestium "
+                               "could not turn it off again; it was disconnected." % cid)
+                return
+            for dev in active_devices_for(path):
+                try:
+                    call(dev, NM + ".Device", "Reapply",
+                         GLib.Variant("(a{sa{sv}}tu)", ({}, 0, 0)))
+                except GLib.Error as e:
+                    log("could not reapply %s without IPv6: %s" % (dev, e.message), crit=True)
+                    disconnect(dev, "The network connection \"%s\" was set to use IPv6. Prestium turned "
+                               "it off again and disconnected the device; connect again." % cid)
+            return
         for dev in active_devices_for(path):
             disconnect(dev, why)
         try:
             call(path, NM + ".Settings.Connection", "Update", GLib.Variant.new_tuple(full))
-            log("connection %s: MAC setting reset (%s)" % (cid, bad))
+            log("connection %s: settings reset (%s)" % (cid, bad + v6))
         except GLib.Error as e:
             try:
                 call(path, NM + ".Settings.Connection", "Delete")
@@ -254,6 +331,8 @@ def main():
         flag(why)
 
     def check_device(dev):
+        if not macs:
+            return
         iface = prop(dev, NM + ".Device", "Interface")
         dtype = prop(dev, NM + ".Device", "DeviceType")
         sub = {1: ".Device.Wired", 2: ".Device.Wireless"}.get(dtype)
@@ -300,7 +379,7 @@ def main():
         check_connection(c)
     for d in call(NM_PATH, NM, "GetDevices", None, GLib.VariantType("(ao)")).unpack()[0]:
         check_device(d)
-    log("MAC guard running")
+    log("MAC guard running" if macs else "MAC guard running (IPv6 and shared-mode checks only)")
     subprocess.run(["systemd-notify", "--ready"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     GLib.MainLoop().run()
     return 1
@@ -315,16 +394,28 @@ def _dict_of(v):
         out[e.get_child_value(0).get_string()] = e.get_child_value(1).get_variant()
     return out
 
-def repaired_variant(raw, secrets=()):
+def repaired_variant(raw, secrets=(), macs=True):
     """raw: a{sa{sv}} from GetSettings; secrets: a{sa{sv}} from GetSecrets. Returns the a{sa{sv}}
-    to Update with: the same settings and secrets, with the MAC settings back to the default."""
+    to Update with: the same settings and secrets, with the MAC settings back to the default (unless
+    macs is False), IPv6 disabled and no shared mode (2.1.1, PRE-13 L2)."""
     from gi.repository import GLib
     full = {}
     for v in [raw] + list(secrets):
         for i in range(v.n_children()):
             e = v.get_child_value(i)
             full.setdefault(e.get_child_value(0).get_string(), {}).update(_dict_of(e.get_child_value(1)))
-    for s in MAC_SETTINGS:
+    ctype = full.get("connection", {}).get("type")
+    ctype = ctype.unpack() if ctype is not None else ""
+    if ctype not in NO_IP_TYPES:
+        v4 = full.get("ipv4")
+        if v4 and "method" in v4 and v4["method"].unpack() == "shared":
+            v4["method"] = GLib.Variant("s", "auto")
+        v6 = full.get("ipv6")
+        if v6 and "method" in v6 and v6["method"].unpack() not in IP6_OK:
+            for k in IP6_DROP:
+                v6.pop(k, None)
+            v6["method"] = GLib.Variant("s", "disabled")
+    for s in (MAC_SETTINGS if macs else ()):
         if s in full:
             d = full[s]
             for k in ("cloned-mac-address", "generate-mac-address-mask"):
