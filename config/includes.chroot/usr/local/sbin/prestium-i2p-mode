@@ -9,7 +9,9 @@
 # Request: {"hops": 1-7, "share": "low"|"medium"|"high",
 #           "outproxy": "acetone"|"stormycloud"|"custom", "custom": "http://NAME.i2p:PORT"}
 # What changes:
-#   tunnels.conf  inbound/outbound.length of every tunnel except socks-outproxy-* (those stay at 1)
+#   tunnels.conf  inbound/outbound.length of every tunnel, the SOCKS outproxy tunnels socks-outproxy-*
+#                 included (2.1.1, PRE-13 M2: they stayed at 1 hop whatever the setting, with length
+#                 variance 1; now they follow it, variance 0, like the other tunnels)
 #                 [Web Browser HTTP Proxy] outproxy (the 4444 browser proxy)
 #                 socks-outproxy-tcp/udp destination (local port 4500 never changes; a custom
 #                 outproxy is HTTP only, so the SOCKS outproxy then stays on Acetone)
@@ -170,8 +172,8 @@ def edit(tun, main, req):
         if name is not None and get(body, "type") is not None:
             if name.startswith("socks-outproxy"):
                 body = put(put(body, "destination", sdest), "destinationport", sport)
-            else:
-                body = put(put(body, "inbound.length", n), "outbound.length", n)
+                body = put(put(body, "inbound.lengthVariance", "0"), "outbound.lengthVariance", "0")
+            body = put(put(body, "inbound.length", n), "outbound.length", n)
             if name == HTTP_TUNNEL:
                 body = put(body, "outproxy", http)
         res += body

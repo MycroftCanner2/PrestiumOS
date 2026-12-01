@@ -1,0 +1,21 @@
+#!/bin/sh
+# Prestium 2.1.1 (PRE-13 H1): start the local-only Firefox as the system user prestium-localweb.
+#   prestium-localfox-start PAGE LAUNCH-PAGE
+# Run only by the Wayland broker, as a transient service (User=prestium-localweb, ProtectHome=yes,
+# PrivateTmp=yes; see "localweb" in /usr/local/sbin/prestium-wl-broker). PAGE (console, torrents,
+# irc-i2p, irc-tor) picks the profile: each page has its own, so each opens as its own window and a
+# second request for an open page changes nothing. LAUNCH-PAGE is the one-off page the broker wrote in
+# $HOME/launch, which forwards to the page (with the console password or The Lounge's token).
+# The firewall lets this uid reach only 127.0.0.1 ports 7070, 7685, 9000 and 9010.
+set -eu
+umask 027
+case "${1:-}" in console|torrents|irc-i2p|irc-tor) ;; *) echo "prestium-localfox-start: unknown page" >&2; exit 2 ;; esac
+case "${2:-}" in "$HOME"/launch/*.html) ;; *) echo "prestium-localfox-start: bad launch page" >&2; exit 2 ;; esac
+case "$2" in *[!A-Za-z0-9/._-]*|*/../*|*/./*) echo "prestium-localfox-start: bad launch page" >&2; exit 2 ;; esac
+P=$HOME/profiles/$1
+mkdir -p "$P"
+chmod 700 "$HOME/profiles" "$P"
+cp -f /usr/local/share/prestium-localfox/user.js "$P/user.js"
+# distrust the eMudhra (emSign) roots built into Firefox
+[ -e "$P/cert9.db" ] || cp /usr/local/share/prestium-nssdb/cert9.db /usr/local/share/prestium-nssdb/key4.db "$P/"
+exec /opt/firefox/firefox --no-remote --name prestium-localfox --class PrestiumLocalFirefox --profile "$P" "file://$2"

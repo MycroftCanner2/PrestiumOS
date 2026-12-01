@@ -38,8 +38,9 @@ user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", 
 user_pref("browser.messaging-system.whatsNewPanel.enabled", false);
 // Prestium 2.0 r19: no tabs in the title bar; the compositor draws the frame (minimise, maximise, close)
 user_pref("browser.tabs.inTitlebar", 0);
-// 2.1 (L-5): the shared download folder, the only one in the home it may write (AppArmor)
-user_pref("browser.download.dir", "/home/user/Downloads");
-user_pref("browser.download.lastDir", "/home/user/Downloads");
+// 2.1 (L-5): one download folder; 2.1.1 (PRE-13 H1): the browser runs as prestium-localweb and sees
+// no home folder: its own, readable by "user" (AppArmor allows writing only there)
+user_pref("browser.download.dir", "/var/lib/prestium-localweb-downloads");
+user_pref("browser.download.lastDir", "/var/lib/prestium-localweb-downloads");
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.useDownloadDir", true);

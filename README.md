@@ -66,8 +66,14 @@ features.
   Volumes under `/media` are read-only for the apps (KeePassXC may save its `.kdbx` there); move files
   onto them with the file manager.
 - **Network privacy:** MAC address spoofing with a guard against leaks of the real address,
-  default-deny firewall that stays closed when stopped (and fails loudly if it can't close at boot),
-  no system DNS, IPv6 off, no LAN access. Tor and i2pd can't reach Prestium's local services.
+  default-deny firewall that stays closed when stopped (and fails loudly if it can't close at boot;
+  until it has loaded, only root may use loopback), no system DNS, IPv6 off (NetworkManager
+  connections are kept on `ipv6.method=disabled`, and connection sharing is refused), no LAN access.
+  Tor and i2pd can't reach Prestium's local services; i2pd can't reach private, link-local, multicast
+  or reserved addresses, Tor no multicast or reserved ones (bridges on your LAN still work). Your
+  programs can't reach the I2P console, the torrent client or The Lounge either: only the local-only
+  Firefox can, which runs as its own system user (`prestium-localweb`), started for you by the desktop.
+  Files it saves go to `/var/lib/prestium-localweb-downloads` (you can read and copy them from there).
   In the terminal, `http_proxy` and `https_proxy` point to i2pd (127.0.0.1:4450), an I2P-only proxy with
   no outproxy, so command-line tools reach `.i2p` sites only. For clearnet, use Tor
   (`curl --socks5-hostname 127.0.0.1:9050`) or the I2P outproxy (`curl -x http://127.0.0.1:4444`).
@@ -79,20 +85,29 @@ features.
 - **Time over Tor:** the clock is set from three pools of onion web servers (on Kicksecure's sdwdate
   design: median of three, Tor consensus check, never before the build date), re-synced at random
   intervals, and moved by a random offset at boot. No NTP and no clearnet time sources.
-- **I2P:** i2pd with a per-boot port, signature-checked reseeding (over Tor or from a file), I2P mail
+- **I2P:** i2pd with a per-boot port (closed again in the firewall when i2pd stops, and only i2pd may
+  answer on it), signature-checked reseeding (over Tor or from a file), I2P mail
   (Claws Mail, which asks for your postman account on first start and generates Ed25519/Curve25519
   OpenPGP keys), IRC, torrents and Feather on I2P.
-  The **I2P Connection Assistant** sets tunnel hops (1 to 7, default 3), the share level and the
+  The **I2P Connection Assistant** sets tunnel hops (1 to 7, default 3) for every tunnel, the SOCKS
+  outproxy behind 127.0.0.1:4447 included (it stayed at 1 hop before 2.1.1), the share level and the
   outproxy (Acetone by default, StormyCloud, or your own), each change confirmed at the screen, and
   reseeds. To get the browser going sooner after boot, i2pd keeps only 38 tunnels ready: 2+2 for the browser proxy, 1+1 for most other services, and i2pd's
   default 5+5 for the torrent client. Torrents (I2P) announces to I2P's usual open trackers (postman,
   DgTrack, InsulaOcculta, skank, atia, dg2) as well as the DHT, so magnet links without a tracker still find
-  peers; its *Add .torrent* button can open `.torrent` files from the I2P Browser's download folder
-  (read-only). Torrents keep their list and progress across i2pd restarts (persistent destination and
+  peers. To add a `.torrent` file, open it with *Torrents (I2P)* from the file manager (or run
+  `prestium-torrents FILE`) and confirm; the local-only Firefox itself sees no folder of yours. Torrents keep their list and progress across i2pd restarts (persistent destination and
   DHT peer list), on the Connection Assistant's hops (default 3). i2pd relays
   other people's traffic at the *Low* share level by default (`i2pd.conf`: bandwidth class L, 32 KB/s,
   at most 30 % of it for relaying; floodfill off); the assistant also offers Medium (50 % of 64 KB/s)
   and High (80 % of 128 KB/s).
+  **What I2P shows about you:** unlike Tor's client mode, i2pd is a router. It publishes this
+  computer's public IP address and its per-boot port in the I2P network database, where anyone can
+  look them up, and it relays other people's tunnels through that address (at the share level you
+  pick). Running Tor and I2P from the same IP address also lets someone who watches both networks link
+  the two: the I2P router's published address is the address your Tor connections come from. I2P
+  hides what you do and whom you talk to, not that this address runs I2P. If that matters, don't
+  start Prestium on that network, or connect through one whose address you don't mind being seen.
 - **Messenger (Gajim):** Tor and I2P proxies ready to use. Gajim ships Tor
   (SOCKS5 127.0.0.1:9050) plus I2P (SOCKS5 127.0.0.1:4447 and HTTP 127.0.0.1:4444) proxy
   profiles, with Tor as the global default; choose another per account in Account Settings.

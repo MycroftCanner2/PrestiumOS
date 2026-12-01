@@ -1,0 +1,159 @@
+#!/usr/bin/python3
+"""2.1.1 (PRE-13 H1): the local-only Firefox runs as the system user prestium-localweb, started by the
+Wayland broker; "user" is not in group prestium-localweb any more, so no program of the user can
+"sg prestium-localweb" to reach the i2pd console (with the public address), the torrent RPC or The
+Lounge. Runs the broker's localweb and torrent-add code with stubs (no compositor, no root, no
+systemd: the broker's TOR_RUNNER is "" in tests, so the transient-service options are only checked
+in the source), and checks the static parts: hook, firewall, password file, AppArmor, policies."""
+import json, os, pwd, re, runpy, stat, subprocess, tempfile, threading, time
+
+H = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+I = os.path.join(H, "config/includes.chroot")
+BROKER = os.path.join(I, "usr/local/sbin/prestium-wl-broker")
+fail = 0
+def check(c, m):
+    global fail
+    print(("OK   " if c else "FAIL ") + m)
+    if not c: fail = 1
+rd = lambda p: open(os.path.join(H, p)).read()
+T = tempfile.mkdtemp(prefix="prestium-lw-")
+
+# ---------------------------------------------------------------- static
+hook = rd("config/hooks/live/0100-prestium-users.hook.chroot")
+check("gpasswd -d user prestium-localweb" in hook and not re.search(r"usermod -aG [^\n]*prestium-localweb", hook),
+      "hook 0100: user is taken out of prestium-localweb, never added")
+check(re.search(r"useradd --system --gid prestium-localweb \\\s*\n\s*--home-dir /var/lib/prestium-localweb", hook)
+      and "install -d -o prestium-localweb -g prestium-localweb -m 0700 /var/lib/prestium-localweb" in hook
+      and "install -d -o prestium-localweb -g user -m 2750 /var/lib/prestium-localweb-downloads" in hook,
+      "hook 0100: system user prestium-localweb, home 0700, downloads 2750 group user")
+ferm = rd("config/includes.chroot/etc/ferm/ferm.conf")
+code = "\n".join(l for l in ferm.splitlines() if not l.strip().startswith("#"))
+check("def $localweb_uid = prestium-localweb;" in code and "mod owner uid-owner $localweb_uid {" in code
+      and "gid-owner" not in code, "ferm: the local pages' rule matches the uid prestium-localweb (no gid rule)")
+port = rd("config/includes.chroot/usr/local/sbin/prestium-i2pd-port")
+check('chown root:root "$CF"' in port and 'chmod 0600 "$CF"' in port and "root:user" not in port,
+      "console password file: root only (0600)")
+src = open(BROKER).read()
+for opt in ('"-p", "User=" + LOCALWEB_USER', '"-p", "ProtectHome=yes"', '"-p", "PrivateTmp=yes"', '"-p", "UMask=0027"',
+            '"DBUS_SESSION_BUS_ADDRESS": "disabled:"', '"--unit", unit'):
+    check(opt in src, "broker: the browser's transient service has %s" % opt)
+check("os.chown(self.lw_dir, 0, lgid); os.chmod(self.lw_dir, 0o750)" in src
+      and "os.chown(self.lw_apps, 0, lgid); os.chmod(self.lw_apps, 0o660)" in src,
+      "broker: the browser's Wayland socket is root:prestium-localweb 0660 in a 0750 directory")
+aa = rd("config/includes.chroot/etc/apparmor.d/opt.firefox.firefox")
+check("/run/prestium-wl/[0-9]*/localweb/apps rw," in aa and "deny /run/prestium-wl/[0-9]*/apps rw," in aa
+      and "owner @{lw}/** rwk," in aa and "@{HOME}/Downloads/ rw" not in aa,
+      "AppArmor: its own socket and home, nothing in /home")
+pol = rd("config/includes.chroot/usr/share/prestium/opt-overlay/firefox/distribution/policies.json")
+check('"file:///var/lib/prestium-localweb/launch/*"' in pol, "policies.json: file exception for the launch pages only")
+
+# ---------------------------------------------------------------- broker, with stubs
+g = runpy.run_path(BROKER, run_name="prestium_wl_broker_lw_test")["Session"].localweb.__globals__
+g["log"] = lambda *a, **k: None
+me = pwd.getpwuid(os.getuid())
+LWH = os.path.join(T, "lwhome"); os.makedirs(LWH)
+REC = os.path.join(T, "rec")
+START = os.path.join(T, "start")
+open(START, "w").write('#!/bin/sh\nprintf "%%s\\n" "$@" > %s/argv\nenv > %s/env\ncat "$2" > %s/page\n' % (T, T, T))
+ADD = os.path.join(T, "add")
+open(ADD, "w").write('#!/bin/sh\ncat > %s/addreq\necho "${ADD_LAST:-success}"\nexit ${ADD_RC:-0}\n' % T)
+os.chmod(START, 0o755); os.chmod(ADD, 0o755)
+PASS = os.path.join(T, "pass"); URL = os.path.join(T, "url"); TOK = os.path.join(T, "tok"); TOK2 = os.path.join(T, "tok2")
+g.update(LOCALWEB_USER=me.pw_name, LOCALWEB_HOME=LWH, LOCALFOX_START=START, TORRENT_ADD=ADD, TOR_RUNNER="",
+         CONSOLE_PASS=PASS, TORRENTS_URL=URL, LAUNCH_PAGE_TTL=1)
+g["LOUNGE"].update({"irc-i2p": (9000, TOK, "thelounge.service"), "irc-tor": (9010, TOK2, "thelounge-tor.service")})
+S = g["Session"]
+s = object.__new__(S)
+s.uid, s.gid, s.groups, s.user = os.getuid(), os.getgid(), [], me.pw_name
+s.home = s.rt = s.empty = s.apps = T
+s.lw_apps = os.path.join(T, "lwsock"); open(s.lw_apps, "w").close()
+s.kids = {}; s.lock = threading.Lock()
+answer = [0]; dialogs = []
+def rec_spawn(self, argv, wait=False, capture=False, timeout=None, key=None, extra_env=None):
+    dialogs.append(argv); return (answer[0], "")
+S.spawn = rec_spawn
+
+def opened(page, want_in_page):
+    for f in ("argv", "page", "env"):
+        try: os.unlink(os.path.join(T, f))
+        except FileNotFoundError: pass
+    r = s.localweb(page)
+    for _ in range(50):
+        if os.path.exists(os.path.join(T, "page")) and open(os.path.join(T, "page")).read(): break
+        time.sleep(0.05)
+    argv = open(os.path.join(T, "argv")).read().splitlines() if os.path.exists(os.path.join(T, "argv")) else []
+    page_txt = open(os.path.join(T, "page")).read() if os.path.exists(os.path.join(T, "page")) else ""
+    return r, argv, page_txt
+
+pw = "Abc_def-123456789XYZ"
+open(PASS, "w").write(pw + "\n")
+r, argv, page = opened("console", pw)
+check(r == "ok opened" and argv[:1] == ["console"] and argv[1].startswith(os.path.join(LWH, "launch") + "/")
+      and argv[1].endswith(".html"), "console: started with the page name and a launch page in its home (%s, %s)" % (r, argv))
+check('location.replace("http://i2pd:%s@127.0.0.1:7070/")' % pw in page, "console: the page signs in with the password")
+check(not any(pw in a for a in argv), "console: the password is not in the command line")
+env = open(os.path.join(T, "env")).read()
+check("WAYLAND_DISPLAY=%s\n" % s.lw_apps in env and "DBUS_SESSION_BUS_ADDRESS=disabled:" in env and "MOZ_DISABLE_WAYLAND_PROXY=1" in env and pw not in env,
+      "console: its own Wayland socket, no session bus, no secret in the environment")
+check(stat.S_IMODE(os.stat(os.path.join(LWH, "launch")).st_mode) == 0o700
+      and stat.S_IMODE(os.stat(argv[1]).st_mode) & 0o077 == 0, "launch directory 0700, page not readable by others")
+time.sleep(1.5)
+check(not os.path.exists(argv[1]), "launch page deleted after its TTL")
+open(PASS, "w").write("bad pass!\n")
+r, argv, page = opened("console", "")
+check(r == "ok opened" and 'location.replace("http://127.0.0.1:7070/")' in page, "console: invalid password file -> plain URL")
+
+check(s.localweb("torrents").startswith("error"), "torrents: not ready (no URL file) -> error")
+open(URL, "w").write("http://127.0.0.1:7685/AbCdEf0123_-xyz/\n")
+r, argv, page = opened("torrents", "")
+check(r == "ok opened" and 'location.replace("http://127.0.0.1:7685/AbCdEf0123_-xyz/web/")' in page, "torrents: the client's web page")
+open(URL, "w").write('http://127.0.0.1:7685/x");alert(1);("/\n')
+check(s.localweb("torrents").startswith("error"), "torrents: a malformed URL file is refused")
+
+tok = "a1" * 64
+open(TOK, "w").write(tok + "\n"); open(TOK2, "w").write("b2" * 64)
+r, argv, page = opened("irc-i2p", "")
+check(r == "ok opened" and argv[0] == "irc-i2p"
+      and 'location.replace("http://127.0.0.1:9000/packages/thelounge-prestium-autologin/autologin.html#%s")' % tok in page
+      and not any(tok in a for a in argv), "irc-i2p: one-off page with the token, token not in argv")
+r, argv, page = opened("irc-tor", "")
+check(r == "ok opened" and "127.0.0.1:9010/packages/thelounge-prestium-autologin/autologin.html#" + "b2" * 64 in page, "irc-tor: 9010, its own token")
+open(TOK, "w").write("short")
+check(s.localweb("irc-i2p").startswith("error The Lounge sign-in token"), "irc-i2p: bad token -> error")
+check(s.localweb("evil").startswith("error unknown page") and s.localweb("console ../x").startswith("error"), "unknown page refused")
+os.unlink(s.lw_apps)
+check(s.localweb("console").startswith("error the local-only browser has no Wayland socket"), "no socket -> error")
+open(s.lw_apps, "w").close()
+
+# torrent-add
+open(URL, "w").write("http://127.0.0.1:7685/AbCdEf0123_-xyz/\n")
+answer[0] = 1
+check(s.torrent_add("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567") == "error cancelled"
+      and not os.path.exists(os.path.join(T, "addreq")), "torrent-add: nothing added when the person cancels")
+answer[0] = 0
+r = s.torrent_add("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+req = json.load(open(os.path.join(T, "addreq")))
+check(r == "ok added" and req == {"base": "http://127.0.0.1:7685/AbCdEf0123_-xyz/",
+                                  "arguments": {"filename": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}},
+      "torrent-add: magnet confirmed, passed to the RPC helper (%s)" % r)
+check("zenity" in dialogs[-1] and any("magnet:?xt=urn:btih:0123456789abcdef" in a for a in dialogs[-1]), "torrent-add: the dialog shows the link")
+tf = os.path.join(T, "x.torrent"); open(tf, "wb").write(b"d8:announce3:urle")
+r = s.torrent_add("--file " + tf)
+req = json.load(open(os.path.join(T, "addreq")))
+check(r == "ok added" and set(req["arguments"]) == {"metainfo"}, "torrent-add: file read (as the user) and sent as metainfo")
+open(tf, "wb").write(b"<html>")
+check(s.torrent_add("--file " + tf).startswith("error not a .torrent"), "torrent-add: a non-torrent file is refused")
+check(s.torrent_add("--file relative/x.torrent").startswith("error") and s.torrent_add("--file /a/../etc/x").startswith("error")
+      and s.torrent_add("http://x/").startswith("error invalid"), "torrent-add: bad requests refused")
+os.environ["ADD_RC"] = "1"; os.environ["ADD_LAST"] = "duplicate torrent"
+check(s.torrent_add("magnet:?xt=urn:btih:00") == "error duplicate torrent", "torrent-add: the client's error is reported")
+del os.environ["ADD_RC"], os.environ["ADD_LAST"]
+
+# the RPC helper itself refuses anything but the torrent client's address
+H2 = os.path.join(I, "usr/local/lib/prestium/prestium-localweb-torrent-add")
+for body in ({"base": "http://127.0.0.1:7070/AbCdEf0123/", "arguments": {"filename": "magnet:?x"}},
+             {"base": "http://127.0.0.1:7685/AbCdEf0123/", "arguments": {"filename": "x", "other": 1}}):
+    p = subprocess.run(["python3", "-I", H2], input=json.dumps(body), capture_output=True, text=True, timeout=10)
+    check(p.returncode == 2 and "invalid request" in p.stdout, "RPC helper refuses %s" % body)
+import shutil; shutil.rmtree(T, ignore_errors=True)
+raise SystemExit(fail)

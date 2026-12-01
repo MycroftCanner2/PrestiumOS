@@ -7,6 +7,9 @@
 #   onion-grater         Tor control-port filter
 #   prestium-htp         Tor-only clock sync
 #   prestium-ptdns       (2.0) DoH look-ups for Tor's pluggable transports, via the I2P outproxy
+#   prestium-localweb    (2.1.1, PRE-13 H1) the local-only Firefox (i2pd console, I2P Torrents, The
+#                        Lounge); the Wayland broker starts it. The only uid the firewall lets reach
+#                        127.0.0.1:7070/7685/9000/9010. "user" is not in its group any more.
 # groups: autologin, i2ptorrents, prestium-localweb
 set -e
 grp() { getent group "$1" >/dev/null || groupadd --system "$1"; }
@@ -38,6 +41,12 @@ sysuser prestium-vmcheck /nonexistent "Prestium VM network check"   # 2.1 (secur
 sysuser prestium-netstatus /nonexistent "Prestium panel network status"   # 2.1 (design batch): not root
 sysuser prestium-logs /nonexistent "Prestium readable logs (Tor, I2P, onion-grater)"   # 2.1: not root
 grp autologin; grp i2ptorrents; grp prestium-localweb
+# 2.1.1 (PRE-13 H1): its own system user, primary group prestium-localweb (sysuser's --user-group
+# would clash with the group made just above). Home 0700: profiles and the broker's one-off pages.
+getent passwd prestium-localweb >/dev/null || useradd --system --gid prestium-localweb \
+	--home-dir /var/lib/prestium-localweb --no-create-home --shell /usr/sbin/nologin \
+	--comment "Prestium local-only Firefox" prestium-localweb
+install -d -o prestium-localweb -g prestium-localweb -m 0700 /var/lib/prestium-localweb
 grp prestium-tbb   # 2.0 r9: may use Tor's SOCKS socket for the Tor Browser sandbox
 
 if ! getent passwd user >/dev/null; then
@@ -45,10 +54,17 @@ if ! getent passwd user >/dev/null; then
 	useradd --uid 1000 --gid 1000 --home-dir /home/user --no-create-home --shell /bin/bash user
 fi
 passwd -d user >/dev/null          # empty until the user sets a session password
+# 2.1.1 (PRE-13 H1): what the local-only Firefox saves: written by prestium-localweb, readable (not
+# writable) by "user" (setgid: new files get group user; the browser runs with umask 027)
+install -d -o prestium-localweb -g user -m 2750 /var/lib/prestium-localweb-downloads
 # 2.1 (security audit): not in group i2pd any more (nothing of i2pd's is group-readable to it:
-# /var/lib/i2pd is 0700); prestium-localweb stays, the local-only Firefox runs with it (sg)
+# /var/lib/i2pd is 0700)
 gpasswd -d user i2pd >/dev/null 2>&1 || true
-usermod -aG autologin,i2ptorrents,prestium-localweb user
+# 2.1.1 (PRE-13 H1): nor in prestium-localweb: with it, any program of the user could
+# "sg prestium-localweb" (no password: a member) and reach the i2pd console (the public address),
+# the torrent RPC and The Lounge. The local-only Firefox runs as the user prestium-localweb instead.
+gpasswd -d user prestium-localweb >/dev/null 2>&1 || true
+usermod -aG autologin,i2ptorrents user
 usermod -aG prestium-tbb user       # 2.0 r9
 # 2.1: the panel/VM status checks ask Tor's bootstrap percentage over the control socket
 # (/run/onion-grater/control is 0660 prestium-tbb; the filter allows only their tor-bootstrap.py)
@@ -68,4 +84,4 @@ chown -R user:user /home/user; chmod 700 /home/user
 
 # root: locked (1.8+); no root login at all
 passwd -l root >/dev/null
-echo "P: users: $(getent passwd user i2pd thelounge thelounge-tor onion-grater prestium-htp prestium-ptdns | cut -d: -f1,3 | tr '\n' ' ')"
+echo "P: users: $(getent passwd user i2pd thelounge thelounge-tor onion-grater prestium-htp prestium-ptdns prestium-localweb | cut -d: -f1,3 | tr '\n' ' ')"

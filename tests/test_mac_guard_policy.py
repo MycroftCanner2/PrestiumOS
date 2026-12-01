@@ -73,5 +73,33 @@ class Policy(unittest.TestCase):
         # and it can be wrapped as Update's argument
         GLib.Variant.new_tuple(g.repaired_variant(raw, [sec]))
 
+    # 2.1.1 (PRE-13 L2): IPv6 and NetworkManager's shared mode
+    def test_ip_policy(self):
+        self.assertEqual(g.ipv6_violations({"ipv6": {"method": "disabled"}}), [])
+        self.assertEqual(g.ipv6_violations({"connection": {"type": "802-3-ethernet"}}), [])   # default: disabled
+        for m in ("auto", "dhcp", "link-local", "manual", "ignore", "shared"):
+            self.assertTrue(g.ipv6_violations({"ipv6": {"method": m}}), m)
+        self.assertEqual(g.shared_violations({"ipv4": {"method": "auto"}}), [])
+        self.assertTrue(g.shared_violations({"ipv4": {"method": "shared"}}))
+        self.assertTrue(g.shared_violations({"ipv6": {"method": "shared"}}))
+        lo = {"connection": {"type": "loopback"}, "ipv4": {"method": "manual"}, "ipv6": {"method": "manual"}}
+        self.assertEqual(g.ipv6_violations(lo) + g.shared_violations(lo), [])
+        bad = {"ipv4": {"method": "shared"}, "ipv6": {"method": "manual", "addresses": [1], "gateway": "fe80::1"}}
+        f = g.fixed_settings(bad)
+        self.assertEqual((f["ipv4"]["method"], f["ipv6"]), ("auto", {"method": "disabled"}))
+        self.assertEqual(bad["ipv4"]["method"], "shared")   # a copy
+        raw = GLib.Variant("a{sa{sv}}", {
+            "connection": {"id": GLib.Variant("s", "x"), "type": GLib.Variant("s", "802-3-ethernet")},
+            "802-3-ethernet": {"assigned-mac-address": GLib.Variant("s", "permanent")},
+            "ipv4": {"method": GLib.Variant("s", "shared")},
+            "ipv6": {"method": GLib.Variant("s", "auto"), "address-data": GLib.Variant("aa{sv}", [])}})
+        out = g.repaired_variant(raw).unpack()
+        self.assertEqual((out["ipv4"]["method"], out["ipv6"]), ("auto", {"method": "disabled"}))
+        self.assertEqual(out["802-3-ethernet"]["assigned-mac-address"], "preserve")
+        # nomacspoof: IP settings fixed, MAC settings left as they are
+        out = g.repaired_variant(raw, macs=False).unpack()
+        self.assertEqual(out["802-3-ethernet"]["assigned-mac-address"], "permanent")
+        self.assertEqual(out["ipv6"], {"method": "disabled"})
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

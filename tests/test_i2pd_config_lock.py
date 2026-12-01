@@ -30,13 +30,15 @@ def setup(port_wait="10"):
     sh("ferm", 'sleep 0.3; exit 0\n')                      # systemctl reload-or-restart ferm.service
     sh("getter", 'cat "%s/run/prestium/i2pd.port"\n' % T)
     src = open(PORT).read()
-    assert src.count("flock -w 10 9") == 1
+    # PRE-13: the "stop" mode (ExecStopPost) takes the same lock, so two flock lines
+    assert src.count("flock -w 10 9") == 2
+    assert src.count('chown root:root "$CF"') == 1
     src = (src.replace("/usr/local/lib/prestium/safefile", T + "/safefile")
               .replace("/usr/local/lib/prestium/i2pd-port-get", T + "/getter")
               .replace("/usr/bin/systemctl", T + "/ferm")
               .replace("/run/prestium", T + "/run/prestium")
               .replace("install -d -o root -g root -m 0755", "mkdir -p")
-              .replace('chown root:user "$CF" 2>/dev/null || chown root:root "$CF"', "true")
+              .replace('chown root:root "$CF"', "true")
               .replace("flock -w 10 9", "flock -w %s 9" % port_wait))
     open(os.path.join(T, "port.sh"), "w").write(src)
     # Apply's systemctl: "restart i2pd" runs the port script synchronously, as i2pd's ExecStartPre does

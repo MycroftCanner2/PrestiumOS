@@ -2,7 +2,11 @@
 # Prestium: open i2pd's torrent client, optionally adding a magnet link or .torrent file.
 #   prestium-torrents [magnet:?...|file.torrent]
 # 2.0 r6: distinguish disabled (status file) from still-starting (no url yet).
-import base64, json, os, subprocess, sys, time, urllib.request
+# 2.1.1 (PRE-13 H1): "user" can't reach the torrent client (127.0.0.1:7685) at all; only the
+# local-only Firefox's user prestium-localweb can. Adding a torrent goes through the Wayland broker
+# (prestium-wl torrent-add: you confirm it in a dialog, the file is read as you, the RPC call is made
+# as prestium-localweb), and the client opens in the local-only Firefox (prestium-localfox torrents).
+import os, subprocess, sys, urllib.request
 
 STATUS = "/run/prestium-torrents/status"
 URLF = "/run/prestium-torrents/url"
@@ -22,18 +26,13 @@ def status():
 def notify(msg):
     subprocess.run(["zenity", "--title", "Torrents (I2P)", "--warning", "--no-markup", "--width", "460", "--text", msg])
 
-def add(b, item):
-    args = {"filename": item} if item.startswith("magnet:") else \
-           {"metainfo": base64.b64encode(open(item, "rb").read()).decode()}
-    req = urllib.request.Request(b + "rpc", json.dumps({"method": "torrent-add", "arguments": args}).encode(),
-                                 {"Content-Type": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for _ in range(30):
-        try:
-            return json.load(opener.open(req, timeout=10))
-        except OSError:
-            time.sleep(2)
-    raise OSError("i2pd torrent client is not answering")
+def add(item):
+    argv = ["/usr/local/bin/prestium-wl", "torrent-add"] + \
+           ([item] if item.startswith("magnet:") else ["--file", os.path.abspath(item)])
+    r = subprocess.run(argv, capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [""])[-1]
+    if r.returncode != 0 and last != "error cancelled":
+        raise OSError(last[6:] if last.startswith("error ") else (last or r.stderr.strip() or "the broker refused it"))
 
 st = status()
 b = base()
@@ -52,7 +51,7 @@ if len(sys.argv) > 1:
     if item.startswith("file://"):
         item = urllib.request.url2pathname(item[7:])
     try:
-        add(b, item)
+        add(item)
     except Exception as e:
         notify("Couldn't add the torrent: %s" % e)
-os.execvp("/usr/local/bin/prestium-localfox", ["prestium-localfox", b + "web/"])
+os.execv("/usr/local/bin/prestium-localfox", ["prestium-localfox", "torrents"])

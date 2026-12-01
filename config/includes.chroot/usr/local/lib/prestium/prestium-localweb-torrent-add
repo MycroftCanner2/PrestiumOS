@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -I
+"""Prestium 2.1.1 (PRE-13 H1): add one torrent to i2pd's torrent client. Run only by the Wayland
+broker ("torrent-add"), as the system user prestium-localweb (the only uid the firewall lets reach
+127.0.0.1:7685), after the person at the screen confirmed it. Reads one JSON object on stdin:
+{"base": "http://127.0.0.1:7685/<secret>/", "arguments": {"filename": "magnet:?..."} or {"metainfo": BASE64}}.
+Prints the client's answer (or the error) as its last line; exit 0 when the client took it."""
+import json, re, sys, time, urllib.request
+
+req = json.loads(sys.stdin.read(16 * 1024 * 1024))
+base, args = req.get("base", ""), req.get("arguments")
+if not re.match(r"\Ahttp://127\.0\.0\.1:7685/[A-Za-z0-9_-]{8,128}/\Z", base) or not isinstance(args, dict) \
+        or set(args) - {"filename", "metainfo"} or len(args) != 1:
+    print("invalid request"); sys.exit(2)
+r = urllib.request.Request(base + "rpc", json.dumps({"method": "torrent-add", "arguments": args}).encode(),
+                           {"Content-Type": "application/json"})
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for _ in range(30):
+    try:
+        out = json.load(opener.open(r, timeout=10))
+        res = out.get("result", "") if isinstance(out, dict) else ""
+        print(res or "answered")
+        sys.exit(0 if res in ("", "success") else 1)
+    except OSError:
+        time.sleep(2)
+print("i2pd's torrent client is not answering")
+sys.exit(1)
