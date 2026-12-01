@@ -185,6 +185,39 @@ check(cp.redact("version 3.0.0 at 12:30:00, 300.1.2.3, 127.0.0.1, 0.0.0.0", "", 
       "not addresses, loopback and 'any' are left alone")
 check("8.8.8.8" not in cp.redact("dns 8.8.8.8", "leasesets", False), "an unknown address on another page is hidden")
 
+# 2.1.2: IPv6 in every written form, on every page; IPv4 tails; zone ids; harmless dotted numbers
+for a in ("2001:db8:5:0:0:0:0:7", "2001:0db8:0005:0000:0000:0000:0000:0007", "2001:db8:aa::1%eth0", "fe80::1%wlan0",
+          "::ffff:203.0.113.9", "[2001:db8::9]:4567", "2001:db8::9:23456", "[2001:db8:7:0:0:0:0:1]", "2001:DB8:0:0:8:800:200C:417A",
+          "64:ff9b::198.51.100.7", "2001:db8:1:2:3:4:5:6"):
+    r = cp.redact("<td>peer %s here</td>" % a, "leasesets", False)
+    check("[address hidden]" in r and "2001" not in r.lower().replace("[address hidden]", "") and "ffff" not in r
+          and "198.51" not in r and "203.0" not in r and "eth0" not in r and "wlan0" not in r,
+          "IPv6 %s is hidden whole on a page other than Transports (%r)" % (a, r))
+for a in ("::1", "[::1]", "::", "[::]:7070", "12:30:00", "Version: 3.0.0.1", "<b>Version:</b> 3.0.0.1", "v1.2.3.4", "1.2.3.4.5",
+          "a::b::c", "input::placeholder"):
+    check(cp.redact("x %s y" % a, "leasesets", False) == "x %s y" % a, "left alone: %s" % a)
+check("[address hidden]" in cp.redact("seen at 3.0.0.1", "leasesets", False), "a dotted quad that isn't after 'version' is hidden")
+check("[address hidden]" in cp.redact("x [2001:db8::zz::1] y", "leasesets", False), "an invalid bracketed IPv6-like address is hidden (fail toward hiding)")
+cp.learn(main_page())
+own_full = cp.redact("me 2001:db8:5:0:0:0:0:7 and ::ffff:%s, peer 2001:db8:99:0:0:0:0:1 and [2001:db8:99::2]:1" % OWN4, "transports", False)
+check("2001:db8:5:" not in own_full and "ffff" not in own_full and OWN4 not in own_full, "Transports: this computer's own IPv6 in full form and its IPv4 in ::ffff: form are hidden")
+check("2001:db8:99:0:0:0:0:1" in own_full and "[2001:db8:99::2]:1" in own_full, "Transports: peers' IPv6 addresses are kept in any form")
+cp._own["hosts"].clear(); cp._own["idents"].clear()
+# 2.1.2: no host-name lookup when the server binds (AppArmor allows no resolv.conf reverse lookup there)
+import socket as _socket
+_orig = _socket.getfqdn
+def _nolookup(*a, **k):
+    raise AssertionError("getfqdn called")
+_socket.getfqdn = _nolookup
+try:
+    srv = cp.Server(("127.0.0.1", 0), cp.Handler)
+    check(srv.server_name == "127.0.0.1" and srv.server_port == srv.server_address[1], "the server binds without a host-name lookup")
+    srv.server_close()
+except AssertionError as e:
+    check(False, "the server binds without a host-name lookup (%s)" % e)
+finally:
+    _socket.getfqdn = _orig
+
 # packaging: ferm, unit, AppArmor, users
 ferm = open(os.path.join(I, "etc/ferm/ferm.conf")).read()
 check(re.search(r"mod owner uid-owner \$i2pconsole_uid \{\s*outerface lo daddr 127\.0\.0\.1 proto tcp syn dport 7070 ACCEPT;", ferm) is not None,
@@ -200,6 +233,8 @@ for k in ("User=prestium-i2pconsole", "AppArmorProfile=prestium_i2pconsole_proxy
 aa = open(os.path.join(I, "etc/apparmor.d/usr.local.sbin.prestium-i2pconsole-proxy")).read()
 check("profile prestium_i2pconsole_proxy /usr/local/sbin/prestium-i2pconsole-proxy" in aa and "/run/prestium/i2pd-console.pass r," in aa
       and "network inet stream," in aa and "deny network inet6" in aa, "AppArmor profile: attached by path, reads the password, IPv4 TCP only")
+check("flags=(attach_disconnected)" in aa and "include <abstractions/nameservice-strict>" in aa and "deny network inet dgram," in aa,
+      "AppArmor profile: attach_disconnected, read-only name-service files, still no UDP (no DNS)")
 hook = open(os.path.join(R, "config/hooks/live/0100-prestium-users.hook.chroot")).read()
 check("prestium-i2pconsole" in hook, "hook 0100 creates the proxy's system user")
 portsh = open(os.path.join(I, "usr/local/sbin/prestium-i2pd-port")).read()
