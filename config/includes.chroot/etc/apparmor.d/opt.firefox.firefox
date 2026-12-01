@@ -7,7 +7,10 @@
 # to /var/lib/prestium-localweb-downloads (readable by "user"), and nothing in /home is visible to it
 # (the ~/Downloads, ~/Torrents and ~/I2P Browser rules of 2.1 are gone: add a .torrent from the file
 # manager, "Open With Torrents (I2P)", or "prestium-torrents FILE"). The firewall limits that uid to
-# 127.0.0.1 ports 7070, 7685, 9000 and 9010. Derived from the LibreWolf profile.
+# 127.0.0.1 ports 7071, 7685, 9000 and 9010. Derived from the LibreWolf profile.
+# 2.1.1 (PRE-15): still nothing in /home. Its file picker is the broker's dialog (the chosen file is
+# copied into @{lw}/picked/), its downloads are moved into ~/Downloads by the broker, and it talks
+# D-Bus only on its own private bus in /run/prestium-localfox/ (Firefox's remote, the small portal).
 # Not yet tested on a booted ISO.
 abi <abi/4.0>,
 include <tunables/global>
@@ -62,11 +65,12 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   owner @{lw}/** rwk,
   deny @{lw}/**.so m,
   /etc/dconf/** r,   # 2.0 r17
-  # XDG_RUNTIME_DIR: the transient service's RuntimeDirectory (dconf)
-  owner /run/prestium-localfox-*/ rw,
-  owner /run/prestium-localfox-*/** rwk,
+  # XDG_RUNTIME_DIR: the transient service's RuntimeDirectory (dconf, 2.1.1 PRE-15: its private bus)
+  owner /run/prestium-localfox{,-*}/ rw,
+  owner /run/prestium-localfox{,-*}/** rwk,
 
-  # the only folder for saving files; "user" may read it (group user), never write
+  # the only folder for saving files; "user" may read it (group user), never write; the broker moves
+  # finished files from it into ~/Downloads (2.1.1, PRE-15)
   owner /var/lib/prestium-localweb-downloads/ rw,
   owner /var/lib/prestium-localweb-downloads/* rwk,
 
@@ -138,6 +142,10 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   dbus (send, receive) bus=session path=/org/freedesktop/portal/desktop{,/**},
   dbus (send, receive) bus=session interface=org.freedesktop.DBus.Properties,
   dbus (send) bus=session interface=org.freedesktop.DBus.Introspectable,
+  # 2.1.1 (PRE-15): on its private bus (type session), Firefox's remote (new tabs in the one window)
+  dbus (send) bus=session path=/org/freedesktop/DBus interface=org.freedesktop.DBus,
+  dbus bind bus=session name=org.mozilla.**,
+  dbus (send, receive) bus=session path=/org/mozilla/**,
 
   # never Tor's control port, directly or through the filter
   deny /run/tor/** rw,

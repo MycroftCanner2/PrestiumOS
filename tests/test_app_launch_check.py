@@ -78,7 +78,9 @@ for real in ("/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-sc
 # /usr/local/lib/prestium/prestium-localfox-start; tests/test_localweb_broker.py runs that path
 BR = open(os.path.join(I, "usr/local/sbin/prestium-wl-broker")).read()
 ST = open(os.path.join(I, "usr/local/lib/prestium/prestium-localfox-start")).read()
-chk('"MOZ_DISABLE_WAYLAND_PROXY": "1"' in BR and "exec /opt/firefox/firefox " in ST and "MOZ_DISABLE_WAYLAND_PROXY" not in ST,
+# 2.1.1 (PRE-15): the start script keeps Firefox's command line in $FF (start, and open for a new tab)
+chk('"MOZ_DISABLE_WAYLAND_PROXY": "1"' in BR and 'FF="/opt/firefox/firefox ' in ST and 'exec $FF "file://$2"' in ST
+    and "MOZ_DISABLE_WAYLAND_PROXY" not in ST,
     "prestium-localfox: Wayland proxy off (broker environment) when Firefox starts", "prestium-localfox: Wayland proxy on")
 prof = open(os.path.join(I, "etc/apparmor.d/opt.firefox.firefox")).read()
 chk("wayland-proxy" not in prof, "local Firefox profile: still no Wayland proxy socket",

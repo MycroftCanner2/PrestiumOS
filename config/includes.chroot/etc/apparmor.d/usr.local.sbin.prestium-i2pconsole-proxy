@@ -1,0 +1,36 @@
+# Prestium 2.1.1 (PRE-15): the i2pd console's filtering proxy, ENFORCED. It listens on 127.0.0.1:7071,
+# connects to 127.0.0.1:7070 (ferm limits both to loopback and to its uid), reads the console password
+# and nothing else of the system's. IPv4 TCP only. Attached by path (the script).
+abi <abi/4.0>,
+include <tunables/global>
+
+profile prestium_i2pconsole_proxy /usr/local/sbin/prestium-i2pconsole-proxy {
+  include <abstractions/base>
+  include <abstractions/python>
+
+  network inet stream,
+  network unix dgram,
+  deny network inet6,
+  deny network inet dgram,
+  deny network raw,
+  deny network packet,
+  deny network alg,
+  deny network netlink,
+
+  /usr/local/sbin/prestium-i2pconsole-proxy r,
+  /usr/bin/python3* mrix,
+  /run/prestium/i2pd-console.pass r,
+  # numeric addresses only, but getaddrinfo still reads these
+  /etc/{gai.conf,host.conf,hosts,nsswitch.conf,passwd,group} r,
+  @{PROC}/@{pid}/fd/ r,
+  @{PROC}/sys/kernel/random/* r,
+  /dev/log w,
+  /run/systemd/journal/dev-log w,
+
+  deny /home/** rwmlkx,
+  deny /root/** rwmlkx,
+  deny /var/lib/** rwmlkx,
+  deny /etc/shadow* r,
+
+  include if exists <local/usr.local.sbin.prestium-i2pconsole-proxy>
+}

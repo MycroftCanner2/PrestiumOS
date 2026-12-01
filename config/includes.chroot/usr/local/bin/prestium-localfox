@@ -1,21 +1,23 @@
 #!/bin/sh
 # Prestium: local-only Firefox for Prestium's own web pages:
 #   prestium-localfox [console|torrents|irc-i2p|irc-tor]   (default: console)
-#   I2P Router Console  http://127.0.0.1:7070/  (signed in with the per-boot console password)
+#   I2P Router Console  http://127.0.0.1:7071/  (2.1.1, PRE-15: the console's filter, which signs in with the
+#                       per-boot console password and removes this computer's address; console itself 7070)
 #   I2P Torrents        http://127.0.0.1:7685/<per-boot secret>/web/
 #   IRC (I2P)           http://127.0.0.1:9000/ (The Lounge, signed in with its one-off token)
 #   IRC (Tor)           http://127.0.0.1:9010/ (The Lounge's Tor instance)
 # 2.1.1 (PRE-13 H1): the browser no longer runs as "user". The Wayland broker starts it as the system
 # user prestium-localweb, the only uid the firewall (ferm) lets open TCP connections to 127.0.0.1 ports
-# 7070, 7685, 9000 and 9010 (no Internet, no Tor or I2P proxies, no IPv6); "user" can't reach them,
+# 7071, 7685, 9000 and 9010 (no Internet, no Tor or I2P proxies, no IPv6); "user" can't reach them,
 # and can't read the console password. Before, "user" was in the group prestium-localweb and this
 # script ran Firefox with "sg prestium-localweb", which any program of the user could do as well.
-# Each page opens in its own window (its own profile); asking again for an open page does nothing.
-# Files it saves go to /var/lib/prestium-localweb-downloads (readable by you, not writable).
+# 2.1.1 (PRE-15): one window; each page opens as a new tab of it. Files it saves land in ~/Downloads (the
+# broker moves them there from the browser's own folder). Its file picker is a dialog of the broker's:
+# only the file you choose there is given to the browser.
 # The old URL arguments are still understood. For browsing use "I2P Browser" (LibreWolf) or "Tor Browser".
 case "${1:-console}" in
   console|torrents|irc-i2p|irc-tor) PAGE=${1:-console} ;;
-  http://127.0.0.1:7070/*|http://i2pd:*@127.0.0.1:7070|http://i2pd:*@127.0.0.1:7070/*) PAGE=console ;;
+  http://127.0.0.1:7070/*|http://127.0.0.1:7071/*|http://i2pd:*@127.0.0.1:7070|http://i2pd:*@127.0.0.1:7070/*) PAGE=console ;;
   http://127.0.0.1:7685/*) PAGE=torrents ;;
   http://127.0.0.1:9000/*) PAGE=irc-i2p ;;
   http://127.0.0.1:9010/*) PAGE=irc-tor ;;

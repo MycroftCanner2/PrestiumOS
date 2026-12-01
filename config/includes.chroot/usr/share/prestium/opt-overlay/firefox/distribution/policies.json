@@ -29,7 +29,8 @@
     "SkipTermsOfUse": true,
     "PasswordManagerEnabled": false,
     "OfferToSaveLogins": false,
-    "Homepage": {"URL": "http://127.0.0.1:7070/", "StartPage": "homepage"},
+    "Homepage": {"URL": "http://127.0.0.1:7071/", "StartPage": "homepage"},
+    "Permissions": {"Notifications": {"Allow": ["http://127.0.0.1:9000", "http://127.0.0.1:9010"], "BlockNewRequests": true}},
     "WebsiteFilter": {"Block": ["<all_urls>"], "Exceptions": ["http://127.0.0.1/*", "file:///var/lib/prestium-localweb/launch/*"]},
     "Preferences": {
       "network.dns.disableIPv6": {"Value": true, "Status": "locked"},
