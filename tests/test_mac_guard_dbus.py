@@ -78,8 +78,10 @@ class Guard(dbusmock.DBusTestCase):
             self.guard.terminate(); print(self.guard.communicate()[1])
             self.guard = None
         self.assertTrue(ok, "device not disconnected")
-        self.assertIn("real MAC address", self.flags())
-        self.assertIn("ether saddr 78:dd:08:d2:3d:43 counter drop", open(self.nftf).read())
+        # 2.1.2: the flag and the egress filter may land just after the disconnect: waited for, not read once
+        self.assertTrue(wait(lambda: "real MAC address" in self.flags()), self.flags())
+        self.assertTrue(wait(lambda: os.path.exists(self.nftf) and "ether saddr 78:dd:08:d2:3d:43 counter drop" in open(self.nftf).read()),
+                        "egress filter not installed")
 
     def test_spoofed_device_left_alone(self):
         dev = self.add_eth(DeviceState.ACTIVATED, hw="78:DD:08:11:22:33")
@@ -109,7 +111,8 @@ class Guard(dbusmock.DBusTestCase):
         get = lambda: conn.GetSettings(dbus_interface="org.freedesktop.NetworkManager.Settings.Connection")
         self.assertTrue(wait(lambda: get()["802-3-ethernet"].get("assigned-mac-address") == "preserve"),
                         "connection not reset: %s" % get())
-        self.assertIn("Cafe", self.flags())
+        # 2.1.2: the flag is written after the reset (this was read once and failed now and then)
+        self.assertTrue(wait(lambda: "Cafe" in self.flags()), self.flags())
 
     def test_permanent_address_change_reinstalls_egress_filter(self):
         # 2.1: same interface name, new permanent address (re-plug/driver reload): a second nft install
