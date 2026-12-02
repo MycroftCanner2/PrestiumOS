@@ -109,7 +109,13 @@ security and new features.
   It can't change Tor: no settings, no saving or reloading the torrc, no other signals, no onion
   services. Any program of yours could start Nyx and read its screen, which is why the profile stays
   this narrow. (Your bridge lines are also in `/etc/tor/torrc.d/50-prestium-assistant.conf`, which
-  the Tor Connection Assistant reads to show you your bridges.)
+  the Tor Connection Assistant reads to show you your bridges.) *(2.1.2)* Its window has Prestium's look:
+  a PRESTIUM banner while Nyx starts and after it quits, a one-row wordmark above Nyx's header
+  (" PRESTIUM  Tor Monitor - control port filtered by onion-grater"), Prestium's colours and the title
+  *Prestium · Tor Monitor (Nyx)*. Its settings are in `/usr/share/prestium/nyx/nyxrc`: graphs titled
+  *Tor bandwidth* and so on, Prestium's log colours, no relay cache in your home (`~/.nyx`), no
+  interpreter page, and `q` quits at once; `prestium-nyx -c FILE` uses your own nyxrc instead. None of
+  this changes what Nyx asks of Tor or what the filter lets through.
 - **Time over Tor:** the clock is set from three pools of onion web servers (on Kicksecure's sdwdate
   design: median of three, Tor consensus check, never before the build date), re-synced at random
   intervals, and moved by a random offset at boot. No NTP and no clearnet time sources.

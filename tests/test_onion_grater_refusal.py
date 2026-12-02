@@ -91,13 +91,15 @@ L = os.path.join(I, "usr/local/bin/prestium-nyx")
 perms = open(os.path.join(I, "usr/share/prestium/build/perms.txt")).read()
 (ok if "\n0755 root root /usr/local/bin/prestium-nyx\n" in perms else bad)("perms.txt lists prestium-nyx 0755")
 ltxt = open(L).read()
-(ok if re.search(r"^/usr/bin/nyx \"\$@\"$", ltxt, re.M) and "exec " not in ltxt.split("\n/usr/bin/nyx", 1)[0].split("\n", 1)[1] else bad)(
+# 2.1.2: with Prestium's nyxrc (-c); argv[1] is still /usr/bin/nyx, which is what onion-grater checks
+(ok if re.search(r"^/usr/bin/nyx -c /usr/share/prestium/nyx/nyxrc \"\$@\"$", ltxt, re.M) and len(re.findall(r"^\s*/usr/bin/nyx\b", ltxt, re.M)) == 1
+    and "exec " not in ltxt.split("\n/usr/bin/nyx", 1)[0].split("\n", 1)[1] else bad)(
     "prestium-nyx runs /usr/bin/nyx unchanged as a child (onion-grater still sees python3 /usr/bin/nyx)")
 for rc, want_prompt in ((1, True), (0, False)):
     stub = os.path.join(T, "nyx-%d" % rc); open(stub, "w").write("#!/bin/sh\necho \"nyx $*\"\nexit %d\n" % rc); os.chmod(stub, 0o755)
     lw = os.path.join(T, "launcher-%d" % rc); open(lw, "w").write(ltxt.replace("/usr/bin/nyx", stub)); os.chmod(lw, 0o755)
     p = subprocess.run([lw, "-s", "/run/onion-grater/control"], input="\n", capture_output=True, text=True, timeout=10)
     got = "Press Enter" in p.stdout
-    (ok if p.returncode == rc and got == want_prompt and "nyx -s /run/onion-grater/control" in p.stdout else bad)(
+    (ok if p.returncode == rc and got == want_prompt and "nyx -c /usr/share/prestium/nyx/nyxrc -s /run/onion-grater/control" in p.stdout else bad)(
         "prestium-nyx, Nyx exit %d: status %d, %s" % (rc, p.returncode, "waits for Enter" if got else "closes"))
 sys.exit(fail)

@@ -1,0 +1,134 @@
+#!/bin/sh
+# Prestium 2.1.2: Nyx (Tor Monitor) shows a one-row Prestium wordmark above its own header:
+#   " PRESTIUM "  Tor Monitor - control port filtered by onion-grater
+# Nyx has no option or hook for this, so this hook patches Debian's nyx/panel/header.py: the panel is
+# one row taller, draws the wordmark in row 0 and Nyx's own header rows below it, unchanged. Display
+# only: the added code asks Tor nothing (no controller call), so onion-grater's nyx profile, its
+# allowlists and NyxScrub see exactly the requests they saw before. Debian's file stays recorded by dpkg
+# as header.py.debian (dpkg-divert), and the patched file is root-owned under /usr like the rest of Nyx,
+# so onion-grater still identifies "python3 /usr/bin/nyx" (it checks the interpreter, the script, the
+# environment and that executable code comes only from the system directories).
+# Fails the build unless the installed nyx is 2.1.0-3, header.py.debian is Debian's file (dpkg's
+# md5sums) and every patched block appears exactly once, so a new Nyx is noticed instead of shipping an
+# unpatched or wrongly patched header. Byte-compiles the result (which also fails on a syntax error).
+# PRESTIUM_NYX_ROOT (tests only) patches a copy under that directory without dpkg.
+set -e
+P=/usr/lib/python3/dist-packages/nyx/panel/header.py
+WANT=2.1.0-3
+R=${PRESTIUM_NYX_ROOT-}; F=$R$P
+if [ -n "$R" ]; then
+	[ -f "$F.debian" ] || cp -p "$F" "$F.debian"
+else
+	v=$(dpkg-query -W -f '${Version}' nyx 2>/dev/null) || v=
+	[ "$v" = "$WANT" ] || { echo "E: hook 0475 patches nyx $WANT, found ${v:-no nyx}: check the patch against it"; exit 1; }
+	[ -f "$F" ] || [ -f "$F.debian" ] || { echo "E: $P is missing (nyx)"; exit 1; }
+	dpkg-divert --list "$P" | grep -q "$P.debian" || dpkg-divert --quiet --local --rename --divert "$P.debian" --add "$P"
+	m=$(dpkg-query --control-path nyx md5sums)
+	sum=$(awk -v p="${P#/}" '$2 == p { print $1 }' "$m")
+	[ -n "$sum" ] && [ "$(md5sum < "$F.debian" | cut -d' ' -f1)" = "$sum" ] || { echo "E: $P.debian is not Debian's header.py (md5sums)"; exit 1; }
+fi
+python3 -I - "$F.debian" "$F" <<'PY' || { echo "E: Nyx's header panel was not found as expected in $P.debian"; exit 1; }
+import os, re, sys
+src, dst = sys.argv[1:]
+HELPERS = '''
+
+PRESTIUM_ROWS = 1  # Prestium: rows above Nyx's own header (hook 0475)
+PRESTIUM_WORDMARK = ' PRESTIUM '
+PRESTIUM_TAGLINE = '  Tor Monitor - control port filtered by onion-grater'
+
+
+class _PrestiumRows(object):
+  """
+  Prestium: Nyx's own header rows, drawn below the wordmark. This panel's
+  drawing uses only a subwindow's width and addstr().
+  """
+
+  def __init__(self, subwindow, rows):
+    self._subwindow = subwindow
+    self._rows = rows
+    self.width = subwindow.width
+    self.height = max(0, subwindow.height - rows)
+
+  def addstr(self, x, y, msg, *attr):
+    if 0 <= y < self.height:
+      return self._subwindow.addstr(x, y + self._rows, msg, *attr)
+
+    return x
+
+
+def _draw_prestium_wordmark(subwindow):
+  """
+  Prestium: one-row wordmark. Display only, nothing is asked of tor.
+  """
+
+  x = subwindow.addstr(0, 0, PRESTIUM_WORDMARK, nyx.curses.BLUE, BOLD, HIGHLIGHT)
+  subwindow.addstr(x, 0, PRESTIUM_TAGLINE, nyx.curses.BLUE)
+'''
+PATCH = [
+  # the panel is PRESTIUM_ROWS taller; Nyx's own height is kept in _nyx_height()
+  ('''    max_height = nyx.panel.DaemonPanel.get_height(self)
+
+    if self._vals.is_relay:
+      return min(max_height, 5 if self.is_wide() else 7)
+    else:
+      return min(max_height, 4 if self.is_wide() else 5)
+''', '''    max_height = nyx.panel.DaemonPanel.get_height(self)
+    return min(max_height, PRESTIUM_ROWS + self._nyx_height())  # Prestium: wordmark row on top
+
+  def _nyx_height(self):
+    if self._vals.is_relay:
+      return 5 if self.is_wide() else 7
+    else:
+      return 4 if self.is_wide() else 5
+'''),
+  # the wordmark in row 0, then Nyx's own drawing, moved down
+  ('''  def _draw(self, subwindow):
+    vals = self._vals  # local reference to avoid concurrency concerns
+''', '''  def _draw(self, subwindow):
+    _draw_prestium_wordmark(subwindow)  # Prestium: display only, nothing is asked of tor
+    self._draw_nyx(_PrestiumRows(subwindow, PRESTIUM_ROWS))
+
+  def _draw_nyx(self, subwindow):
+    vals = self._vals  # local reference to avoid concurrency concerns
+'''),
+  # the status line stays the panel's last row
+  ('''    _draw_status(subwindow, 0, self.get_height() - 1, interface.is_paused(), self._message, *self._message_attr)
+''', '''    _draw_status(subwindow, 0, self.get_height() - PRESTIUM_ROWS - 1, interface.is_paused(), self._message, *self._message_attr)
+'''),
+  ('''
+
+class Sampling(object):
+''', HELPERS + '''
+
+class Sampling(object):
+'''),
+]
+# the added code is display only: no controller, no GETINFO/GETCONF/SETEVENTS/SIGNAL
+for old, new in PATCH:
+    added = new.replace(old, "") if old.strip() in new else new
+    assert not re.search(r"controller|get_info|get_conf|get_listeners|\.msg\(|signal|SETEVENTS|add_event_listener", added, re.I), added
+d = open(src, encoding="utf-8", newline="").read()
+for old, new in PATCH:
+    if d.count(old) != 1:
+        sys.exit("expected exactly one of:\n%s(found %d)" % (old, d.count(old)))
+for name in ("PRESTIUM_", "_PrestiumRows", "_nyx_height", "_draw_nyx"):
+    if name in d:
+        sys.exit("%s already in Debian's file" % name)
+p = d
+for old, new in PATCH:
+    p = p.replace(old, new)
+for old, new in PATCH:
+    assert p.count(new) == 1, new
+assert p.count("def _draw(self, subwindow):") == 1 and p.count("def get_height(self):") == 1
+assert p.count("_draw_prestium_wordmark(subwindow)") == 2 and p.count("def _draw_prestium_wordmark(") == 1 and p.count("class _PrestiumRows") == 1
+tmp = dst + ".prestium-tmp"
+with open(tmp, "w", encoding="utf-8", newline="") as f:
+    f.write(p)
+os.chmod(tmp, 0o644)
+os.replace(tmp, dst)
+assert open(dst, encoding="utf-8", newline="").read() == p
+PY
+python3 -I -m py_compile "$F" || { echo "E: the patched $P does not compile"; exit 1; }
+[ -n "$R" ] || chown root:root "$F"
+chmod 0644 "$F"
+echo "P: Nyx shows the Prestium wordmark"

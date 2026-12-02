@@ -1,0 +1,31 @@
+# Prestium 2.1.2: Nyx's settings for the Tor Monitor window. prestium-nyx passes this file with -c, so
+# Nyx doesn't read ~/.nyx/config; "prestium-nyx -c FILE" uses your own file instead (options:
+# /usr/share/doc/nyx/nyxrc.sample.gz). The colours are the terminal's, which the Tor Monitor window
+# sets to Prestium's palette (/etc/xdg/foot/prestium-nyx.ini).
+# Not set here, on purpose: write_logs_to (Tor's events in a file) and password (onion-grater
+# authenticates Nyx; it needs none).
+
+# no relay cache in your home (~/.nyx/cache.sqlite): Nyx keeps nothing on disk
+data_directory disabled
+# q quits at once, as the window's close button does
+confirm_quit false
+# the control interpreter page: onion-grater refuses most of what can be typed there
+show_interpreter false
+graph_height 9
+
+# Prestium's names and colours (Nyx's settings/attributes.cfg holds the defaults)
+attr.graph.title bandwidth => Tor bandwidth
+attr.graph.title connections => Tor connections
+attr.graph.title resources => Tor's CPU and memory
+attr.log_color DEBUG => Magenta
+attr.log_color INFO => Blue
+attr.log_color NOTICE => Cyan
+attr.log_color WARN => Yellow
+attr.log_color ERR => Red
+attr.log_color NYX_DEBUG => Magenta
+attr.log_color NYX_INFO => Blue
+attr.log_color NYX_NOTICE => Cyan
+attr.log_color NYX_WARNING => Yellow
+attr.log_color NYX_ERROR => Red
+attr.log_color STREAM => Blue
+attr.log_color CIRC => Cyan

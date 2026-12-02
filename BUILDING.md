@@ -236,6 +236,20 @@ each SHA-256 with `TR_*_SHA256`. To update: change the commit or version, set th
 to `""` and run `--repin`. The build needs to reach github.com, firefox.settings.services.mozilla.com,
 content-signature-2.cdn.mozilla.net and firefox-settings-attachments.cdn.mozilla.net.
 
+### Debian packages Prestium patches
+
+Two hooks change a file of a Debian package. Each keeps Debian's file as `<file>.debian` (`dpkg-divert`,
+so `dpkg -V` stays clean and upgrades don't overwrite the patch) and fails the build when the file is not
+as expected, so a new package version is noticed instead of shipping an unpatched or wrongly patched file:
+
+- `0470-prestium-claws-keygen.hook.chroot`: Claws Mail's key parameters in `pgpcore.so` (Ed25519 and
+  Curve25519 keys); fails unless the old parameter list appears exactly once.
+- `0475-prestium-nyx-wordmark.hook.chroot` (2.1.2): the Prestium wordmark in Nyx's header panel
+  (`nyx/panel/header.py`); fails unless nyx is 2.1.0-3, `header.py.debian` matches dpkg's md5sums
+  and every patched block appears exactly once. After a Debian update of nyx, check the patch against
+  the new `header.py` (`tests/test_nyx_prestium.py` with `PRESTIUM_NYX_SRC` pointing at its
+  `dist-packages/nyx` runs it against that Nyx) and then raise `WANT` in the hook.
+
 ### Release checklist (security review F-12, F-13)
 
 "Newest at build time" trusts a publisher's signature plus a version floor: whoever controls the answer

@@ -1,8 +1,9 @@
 [Desktop Entry]
 # Prestium 2.1: panel name and icon for the Tor Monitor window (foot --app-id=prestium-nyx)
+# 2.1.2: Prestium colours and title (foot --config=/etc/xdg/foot/prestium-nyx.ini), as the menu entry
 Type=Application
 Name=Tor Monitor (Nyx)
-Exec=foot --title="Tor Monitor (Nyx)" --app-id=prestium-nyx prestium-nyx -s /run/onion-grater/control
+Exec=foot --config=/etc/xdg/foot/prestium-nyx.ini --title="Prestium · Tor Monitor (Nyx)" --app-id=prestium-nyx prestium-nyx -s /run/onion-grater/control
 Icon=utilities-system-monitor
 NoDisplay=true
 StartupWMClass=prestium-nyx
