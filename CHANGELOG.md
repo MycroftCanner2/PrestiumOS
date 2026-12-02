@@ -333,7 +333,7 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   OMEMO…**, also `--omemo-backup ADDRESS FILE` and `--omemo-restore ADDRESS FILE`. Both need Gajim
   closed. The backup is the whole database with a header (account, device ID, fingerprint, schema
   version) in a new `*.gajim-omemo.asc` file, encrypted with `gpg --symmetric` (AES-256, SHA-512 S2K,
-  65011712 iterations, as the key backups) and a passphrase pinentry asks for; it is refused while Gajim
+  65011712 iterations, as the key backups) and a passphrase the window asks for (next entry); it is refused while Gajim
   is running or the database has an uncommitted journal or WAL. A restore first decrypts (GnuPG must
   report `DECRYPTION_OKAY`; an unencrypted or foreign file is refused) and checks the account and the
   database in memory (SQLite `integrity_check`, Gajim's `user_version` 12, the five tables and their
@@ -348,6 +348,42 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   made by Gajim's own OMEMO storage and session manager; a round trip read back by Gajim's storage keeps
   the device ID, fingerprint and a contact's Verified trust; every refusal leaves the database
   unchanged) and new lines in `tests/test_apparmor_gajim_keys.sh`. Not yet tested on a booted ISO.
+- **Gajim OpenPGP Keys asks for passphrases itself; backups and restores no longer fail with
+  "Cancelled at the passphrase prompt."** On a booted 2.1.2 build no passphrase prompt appeared for the
+  OMEMO backup, nor for a key backup or restore, and the window reported *Cancelled at the passphrase
+  prompt.* The tool left every passphrase to gpg-agent's pinentry (pinentry-gnome3, in
+  `prestium_pinentry`), which had to reach GCR's prompter from inside app-confine's namespace through
+  the filtered session bus; that route was never tried on a booted ISO (the profile said so), and the
+  key backup of 2.1 and 2.1.1 used it too. When pinentry-gnome3 cannot show its dialog, gpg reports
+  "Operation cancelled" whether it gave up at once (no prompter reachable: "pinentry error") or after
+  gpg-agent's 120 s `pinentry-timeout` (both reproduced here), and the tool turned that into the
+  message above. Which link failed on the ISO (the prompter call through the filter, the prompter's
+  window, or pinentry-gnome3 falling back to curses with no terminal) was not determined without a
+  live session; `--batch` is not it (gpg 2.4.7 still uses pinentry with it), and loopback is allowed
+  (the image's gpg-agent.conf sets only `pinentry-timeout`). Now the window asks in its own dialog
+  with hidden entries: a new passphrase (OMEMO backup, the backup of a key without one, a new
+  protected key) twice and at least 10 characters; an existing one (a restore, an encrypted key file,
+  exporting a protected key, adding, revoking or promoting a user ID of a protected key, the
+  Kleopatra import when it adds or promotes `xmpp:ADDRESS`) once. `gajim_keys.py` hands it to gpg on an
+  inherited pipe (`--pinentry-mode loopback --passphrase-fd N`), never in gpg's arguments, its
+  environment, a file or a log; every other gpg call runs with `--pinentry-mode error`, so gpg-agent
+  never starts a pinentry for the tool and a missing passphrase fails at once with *GnuPG needs a
+  passphrase for this and none was given.* (Python cannot wipe the string from memory afterwards.)
+  `--omemo-backup` and `--omemo-restore` ask on the terminal (twice for a backup), or read one line
+  from `--passphrase-fd N`; without a terminal they say so. The profile allows the app (not its gpg)
+  `/dev/tty` and its own `/dev/pts/*` for that prompt; the gpg child keeps its pinentry rule, because an
+  agent the tool started also serves Gajim's gpg. Gajim itself still asks for a protected key's
+  passphrase through the same pinentry route, which this does not change and which is equally
+  untested on a booted ISO (Gajim's own keys have no passphrase). Tests: `tests/test_gajim_keys.py`
+  `NoPinentry` (every keyring's agent gets a pinentry that records being started and answers
+  "cancelled", as on the ISO, and gpg is a wrapper recording its arguments and environment: generate,
+  back up and restore with and without a key passphrase, add, promote and revoke a user ID, the OMEMO
+  encryption and decryption, all without a pinentry and without the passphrase in arguments or
+  environment; against the old code it fails with "Cancelled at the passphrase prompt."), the
+  passphrase rules, wrong passphrases; `tests/test_gajim_omemo.py` (the command line with
+  `--passphrase-fd`, without a terminal, a short and a wrong passphrase); new lines in
+  `tests/test_apparmor_gajim_keys.sh`. The dialog was tried under Xvfb (hidden entries, a mismatch and a
+  short passphrase asked again, Cancel). Not yet tested on a booted ISO.
 - **Tor Monitor (Nyx) in Prestium's look.** Nyx has no option for a banner or a header of its own, so:
   `prestium-nyx` prints a PRESTIUM banner (figlet "standard", blue) with a help line before Nyx starts
   (for a second; Nyx then takes the screen) and again after it quits, only when its output is a

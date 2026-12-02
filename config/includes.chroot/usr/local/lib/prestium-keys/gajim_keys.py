@@ -9,8 +9,13 @@
 # makes itself are GnuPG's default algorithm (ed25519 + cv25519), no expiry and no passphrase.
 #
 # Everything here runs the system gpg with --homedir; there is no crypto code of its own and no network
-# (gpg is never asked to reach a keyserver). A passphrase is only ever typed into GnuPG's own prompt
-# (pinentry, started by gpg-agent); this code never sees one.
+# (gpg is never asked to reach a keyserver). 2.1.2: passphrases are asked by the window itself (or
+# the terminal, for the command line) and handed to gpg over a pipe (--pinentry-mode loopback
+# --passphrase-fd), never in its arguments, its environment, a file or a log; every other gpg call runs
+# with --pinentry-mode error, so gpg-agent never starts a pinentry. (Up to 2.1.1 gpg-agent's
+# pinentry-gnome3 was to prompt through GCR's prompter across app-confine's D-Bus filter; on a booted
+# system no prompt appeared and gpg reported "Operation cancelled", so backups, restores and
+# passphrase-protected keys all failed.)
 #
 # The user's own keyring (~/.gnupg, Kleopatra's) is only read, and never by gpg: its public keyring is
 # copied into a private temporary directory, gpg lists and exports from the copy, and the secret key
@@ -33,8 +38,9 @@ GNUPG = os.path.join(HOME, ".gnupg")
 BACKUP_SUFFIX = ".gajim-key.asc"
 # a clock before this is wrong (Prestium 2.1 was built after it)
 SANE_TIME = 1735689600  # 2025-01-01 00:00 UTC
-# tests only: extra gpg options (e.g. a loopback passphrase); never set by the app
-TEST_GPG_ARGS = []
+# a new passphrase (a backup's, a new key's) is at least this long; one to unlock is only checked for shape
+MIN_NEW_PASSPHRASE = 10
+MAX_PASSPHRASE = 1024
 
 READY = "Ready"
 NO_KEY = "No key"
@@ -137,15 +143,58 @@ def _env():
     return env
 
 
-def gpg(home, *args, data=None, check=True, timeout=600):
-    """Run gpg on one home directory; returns (stdout bytes, stderr text)."""
-    cmd = [GPG, "--homedir", home, "--batch", "--no-greeting", "--no-permission-warning"] + list(TEST_GPG_ARGS) + list(args)
+def passphrase_problem(pp, new=False):
+    """Why pp can't be used as a passphrase (None if it can). new: a passphrase being set (backup, new key),
+    which must be at least MIN_NEW_PASSPHRASE characters."""
+    if not isinstance(pp, str) or not pp:
+        return "No passphrase was entered."
+    if any(c in pp for c in "\n\r\0"):
+        return "The passphrase can't contain a line break."
+    if len(pp.encode("utf-8")) > MAX_PASSPHRASE:
+        return "The passphrase is too long (at most %d bytes)." % MAX_PASSPHRASE
+    if new and len(pp) < MIN_NEW_PASSPHRASE:
+        return "The passphrase must be at least %d characters long." % MIN_NEW_PASSPHRASE
+    return None
+
+
+def new_passphrase_problem(pp, again):
+    """For a passphrase being chosen, typed twice: why it can't be used, or None."""
+    return passphrase_problem(pp, new=True) or (None if pp == again else "The two passphrases differ.")
+
+
+def _need(pp, new=False):
+    why = passphrase_problem(pp, new)
+    if why:
+        raise KeyError_(why)
+    return pp
+
+
+def gpg(home, *args, data=None, check=True, timeout=600, passphrase=None):
+    """Run gpg on one home directory; returns (stdout bytes, stderr text). passphrase: given to gpg on a
+    pipe (loopback); without it gpg-agent may not prompt at all (--pinentry-mode error)."""
+    cmd = [GPG, "--homedir", home, "--batch", "--no-greeting", "--no-permission-warning"]
+    fds = ()
+    if passphrase is not None:
+        _need(passphrase)
+        r, w = os.pipe()
+        try:
+            os.write(w, passphrase.encode("utf-8") + b"\n")     # < PIPE_BUF: never blocks
+        finally:
+            os.close(w)
+        cmd += ["--pinentry-mode", "loopback", "--passphrase-fd", str(r)]
+        fds = (r,)
+    else:
+        cmd += ["--pinentry-mode", "error"]
     try:
-        p = subprocess.run(cmd, input=data, capture_output=True, env=_env(), timeout=timeout)
+        p = subprocess.run(cmd + list(args), input=data, capture_output=True, env=_env(), timeout=timeout,
+                           pass_fds=fds)
     except subprocess.TimeoutExpired:
-        raise KeyError_("GnuPG did not finish (was a passphrase prompt left open?)")
+        raise KeyError_("GnuPG did not finish in time")
     except OSError as e:
         raise KeyError_("could not run GnuPG: %s" % e)
+    finally:
+        for fd in fds:
+            os.close(fd)
     err = p.stderr.decode("utf-8", "replace")
     if check and p.returncode != 0:
         raise KeyError_(_gpg_reason(err) or "GnuPG failed (exit %d)" % p.returncode)
@@ -155,6 +204,9 @@ def gpg(home, *args, data=None, check=True, timeout=600):
 def _gpg_reason(err):
     lines = [l.strip() for l in err.splitlines() if l.strip() and "WARNING: unsafe permissions" not in l
              and not l.startswith("[GNUPG:]")]
+    for l in lines:
+        if "No pinentry" in l:
+            return "GnuPG needs a passphrase for this and none was given."
     for l in lines:
         if "Operation cancelled" in l or "canceled" in l.lower():
             return "Cancelled at the passphrase prompt."
@@ -457,18 +509,20 @@ def set_ultimate(home, fpr):
     gpg(home, "--import-ownertrust", data=("%s:6:\n" % fpr).encode())
 
 
-def generate(jid, passphrase=False, home=None):
+def generate(jid, passphrase=None, home=None):
     """A new key as Gajim's plugin makes it: user ID xmpp:<jid>, GnuPG's default algorithm (ed25519
-    signing + cv25519 encryption), no expiry. passphrase=True: gpg asks for one in its own prompt;
-    False: no passphrase (as Gajim's plugin does)."""
+    signing + cv25519 encryption), no expiry. passphrase: a new passphrase for the key (at least
+    MIN_NEW_PASSPHRASE characters); None: no passphrase (as Gajim's plugin does)."""
     home = home or ensure_home(jid)
     uid = "xmpp:" + jid
     before = {k.fpr for k in list_keys(home)}
     # --yes: a second key with the same user ID (the window warns before that)
     args = ["--yes", "--quick-generate-key", uid, "default", "default", "never"]
-    if not passphrase:
-        args = ["--pinentry-mode", "loopback", "--passphrase", ""] + args
-    gpg(home, *args)
+    if passphrase is None or passphrase is False:
+        args = ["--pinentry-mode", "loopback", "--passphrase", ""] + args     # no passphrase: nothing secret
+        gpg(home, *args)
+    else:
+        gpg(home, *args, passphrase=_need(passphrase, new=True))
     new = [k for k in list_keys(home) if k.fpr not in before]
     if not new:
         raise KeyError_("GnuPG made no key")
@@ -476,18 +530,19 @@ def generate(jid, passphrase=False, home=None):
     return new[0].fpr
 
 
-def add_uid(home, fpr, uid):
+# the next three sign with the key: passphrase is the key's own (None for a key without one)
+def add_uid(home, fpr, uid, passphrase=None):
     if not uid or "\n" in uid or len(uid) > 512:
         raise KeyError_("not a valid user ID")
-    gpg(home, "--quick-add-uid", fpr, uid)
+    gpg(home, "--quick-add-uid", fpr, uid, passphrase=passphrase)
 
 
-def revoke_uid(home, fpr, uid):
-    gpg(home, "--quick-revoke-uid", fpr, uid)
+def revoke_uid(home, fpr, uid, passphrase=None):
+    gpg(home, "--quick-revoke-uid", fpr, uid, passphrase=passphrase)
 
 
-def primary_uid(home, fpr, uid):
-    gpg(home, "--quick-set-primary-uid", fpr, uid)
+def primary_uid(home, fpr, uid, passphrase=None):
+    gpg(home, "--quick-set-primary-uid", fpr, uid, passphrase=passphrase)
 
 
 def delete_key(home, fpr):
@@ -510,25 +565,29 @@ def key_protected(home, key):
     return None
 
 
-def backup(jid, fpr, dest, home=None):
+def backup(jid, fpr, dest, home=None, passphrase=None):
     """Write the account's key (armored, secret and public) to dest, a new file named *.gajim-key.asc.
-    A key with a passphrase is exported as it is (still protected by that passphrase; gpg asks for it).
-    A key without one (Gajim's own keys) is encrypted with a new passphrase that gpg asks for, so the
-    file is never an unprotected secret key. Returns True if it was wrapped that way."""
+    A key with a passphrase is exported as it is (still protected by it): passphrase is the key's own,
+    which gpg needs to export it. A key without one (Gajim's own keys) is encrypted with passphrase, a new
+    one (at least MIN_NEW_PASSPHRASE characters), so the file is never an unprotected secret key.
+    Returns True if it was wrapped that way (backup_wraps() tells beforehand)."""
     home = home or homedir(jid)
     if not dest.endswith(BACKUP_SUFFIX):
         raise KeyError_("the backup file name must end in %s" % BACKUP_SUFFIX)
     key = [k for k in list_keys(home) if k.fpr == fpr]
     if not key:
         raise KeyError_("no such key")
-    prot = key_protected(home, key[0])
-    out, _ = gpg(home, "--armor", "--export-options", "backup", "--export-secret-keys", fpr)
+    wrapped = key_protected(home, key[0]) is not True
+    _need(passphrase, new=wrapped)
+    if os.path.exists(dest):
+        raise KeyError_("%s already exists" % dest)
+    out, _ = gpg(home, "--armor", "--export-options", "backup", "--export-secret-keys", fpr,
+                 passphrase=None if wrapped else passphrase)
     if not out.strip():
         raise KeyError_("GnuPG exported nothing")
-    wrapped = prot is not True
     if wrapped:
         out, _ = gpg(home, "--armor", "--symmetric", "--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512",
-                     "--s2k-count", "65011712", "--output", "-", data=out)
+                     "--s2k-count", "65011712", "--output", "-", data=out, passphrase=passphrase)
     try:
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -540,14 +599,35 @@ def backup(jid, fpr, dest, home=None):
     return wrapped
 
 
-def import_file(jid, path, home=None):
-    """Import a key file into the account's keyring: a backup made here (decrypted first; gpg asks for
-    the passphrase) or any armored or binary key. Returns the fingerprints with a secret key."""
+def backup_wraps(jid, fpr, home=None):
+    """True if backup() encrypts the key with a new passphrase (a key without one), False if it exports
+    it as it is (and needs the key's passphrase)."""
+    home = home or homedir(jid)
+    key = [k for k in list_keys(home) if k.fpr == fpr]
+    return not key or key_protected(home, key[0]) is not True
+
+
+def _read_key_file(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4 * 1024 * 1024)
+    except OSError as e:
+        raise KeyError_("can't read %s: %s" % (path, e.strerror or e))
+
+
+def file_encrypted(path):
+    """True if a key file is a backup encrypted with a passphrase (import_file then needs it)."""
+    return b"-----BEGIN PGP MESSAGE-----" in _read_key_file(path)
+
+
+def import_file(jid, path, home=None, passphrase=None):
+    """Import a key file into the account's keyring: a backup made here (decrypted first with
+    passphrase, see file_encrypted()) or any armored or binary key. Returns the fingerprints with a
+    secret key."""
     home = home or ensure_home(jid)
-    with open(path, "rb") as f:
-        data = f.read(4 * 1024 * 1024)
+    data = _read_key_file(path)
     if b"-----BEGIN PGP MESSAGE-----" in data:
-        data, _ = gpg(home, "--decrypt", data=data)
+        data, _ = gpg(home, "--decrypt", data=data, passphrase=_need(passphrase))
     before = {k.fpr for k in list_keys(home)}
     gpg(home, "--import", data=data)
     new = [k.fpr for k in list_keys(home) if k.fpr not in before]
@@ -633,10 +713,11 @@ def _is_stub(path):
         return True
 
 
-def import_from_source(jid, fpr, src=None, add_xmpp_uid=True, home=None):
+def import_from_source(jid, fpr, src=None, add_xmpp_uid=True, home=None, passphrase=None):
     """Copy one key from ~/.gnupg into the account's keyring: the public key through a temporary copy,
     the secret key files byte for byte (they keep their passphrase; no prompt). ~/.gnupg is only read.
-    With add_xmpp_uid, adds xmpp:<jid> to the copy if missing (gpg asks for the key's passphrase).
+    With add_xmpp_uid, adds xmpp:<jid> to the copy if missing (signed with the key: passphrase is the
+    key's own, None for a key without one).
     Returns a list of notes for the user."""
     src = src or GNUPG
     home = home or ensure_home(jid)
@@ -671,13 +752,13 @@ def import_from_source(jid, fpr, src=None, add_xmpp_uid=True, home=None):
     k2 = [k for k in list_keys(home) if k.fpr == fpr][0]
     if not any(u.text == want and not u.revoked for u in k2.uids):
         if add_xmpp_uid:
-            add_uid(home, fpr, want)
+            add_uid(home, fpr, want, passphrase=passphrase)
             notes.append("Added the user ID %s to Gajim's copy (your key in Kleopatra is unchanged)." % want)
         else:
             notes.append("The key has no user ID %s; Gajim will ignore it, and try to delete it, unless you add it." % want)
     k2 = [k for k in list_keys(home) if k.fpr == fpr][0]
     if any(u.text == want and not u.revoked for u in k2.uids) and gajim_uid(k2) != want:
-        primary_uid(home, fpr, want)
+        primary_uid(home, fpr, want, passphrase=passphrase)
         notes.append("Made %s the primary user ID in Gajim's copy." % want)
     return notes
 
@@ -839,7 +920,8 @@ def contact_checks(jid, home=None):
 # contact then has to trust again.
 #
 # A backup is that file, whole, inside the same protection as an unprotected OpenPGP key backup: gpg
-# --symmetric with AES-256, the passphrase asked by GnuPG's own prompt (pinentry), never by this code.
+# --symmetric with AES-256, with a passphrase the window (or the terminal) asks for and hands to gpg on
+# a pipe (2.1.2; see the top of this file).
 # The plaintext is a header line, one line of JSON (account, device ID, fingerprint, date) and the
 # sqlite file. A restore checks that gpg really decrypted something (DECRYPTION_OKAY), that the file is
 # for the chosen account, and that it is an intact Gajim OMEMO database of the version Gajim 2.1 uses
@@ -963,11 +1045,11 @@ def omemo_status(jid):
     return info, info.summary()
 
 
-def _symmetric(args, data):
+def _symmetric(args, data, passphrase):
     """gpg --symmetric or --decrypt in a private, temporary home (no keys are needed); (stdout, status)."""
     tmp = tempfile.mkdtemp(prefix="prestium-keys-", dir="/tmp")
     try:
-        out, err = gpg(tmp, "--status-fd", "2", *args, data=data, timeout=900)
+        out, err = gpg(tmp, "--status-fd", "2", *args, data=data, timeout=900, passphrase=passphrase)
         return out, err
     finally:
         kill_agent(tmp)
@@ -987,8 +1069,9 @@ def _write_new(dest, data):
         os.fsync(f.fileno())
 
 
-def omemo_backup(jid, dest, gajim_is_running=None, now=None):
-    """Write the account's OMEMO database, encrypted with a passphrase GnuPG asks for (AES-256), to dest,
+def omemo_backup(jid, dest, gajim_is_running=None, now=None, passphrase=None):
+    """Write the account's OMEMO database, encrypted with passphrase (a new one, at least
+    MIN_NEW_PASSPHRASE characters; AES-256), to dest,
     a new file named *.gajim-omemo.asc. Only while Gajim is not running (it keeps the session state in
     memory and writes it as messages come and go). Returns the OmemoInfo written."""
     if not dest.endswith(OMEMO_SUFFIX):
@@ -1015,8 +1098,9 @@ def omemo_backup(jid, dest, gajim_is_running=None, now=None):
             "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now or time.time())),
             "gajim_db_version": OMEMO_DB_VERSION}
     plain = OMEMO_MAGIC + json.dumps(meta, sort_keys=True).encode() + b"\n" + data
+    _need(passphrase, new=True)
     out, _ = _symmetric(["--armor", "--symmetric", "--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512",
-                         "--s2k-count", "65011712", "--output", "-"], plain)
+                         "--s2k-count", "65011712", "--output", "-"], plain, passphrase)
     if b"-----BEGIN PGP MESSAGE-----" not in out:
         raise KeyError_("GnuPG wrote no encrypted backup")
     _write_new(dest, out)
@@ -1032,8 +1116,8 @@ class OmemoBackup:
         return str(self.meta.get("account", ""))
 
 
-def omemo_read_backup(path):
-    """Decrypt and check a *.gajim-omemo.asc backup (GnuPG asks for its passphrase): an OmemoBackup.
+def omemo_read_backup(path, passphrase=None):
+    """Decrypt and check a *.gajim-omemo.asc backup with its passphrase: an OmemoBackup.
     Nothing is written."""
     try:
         with open(path, "rb") as f:
@@ -1042,7 +1126,8 @@ def omemo_read_backup(path):
         raise KeyError_("can't read %s: %s" % (path, e.strerror or e))
     if b"-----BEGIN PGP MESSAGE-----" not in enc:
         raise KeyError_("%s is not an OMEMO backup made here (no encrypted message in it)" % os.path.basename(path))
-    plain, status = _symmetric(["--decrypt"], enc)
+    _need(passphrase)
+    plain, status = _symmetric(["--decrypt"], enc, passphrase)
     if "[GNUPG:] DECRYPTION_OKAY" not in status:
         raise KeyError_("%s was not decrypted (it is not an encrypted backup)" % os.path.basename(path))
     if not plain.startswith(OMEMO_MAGIC):

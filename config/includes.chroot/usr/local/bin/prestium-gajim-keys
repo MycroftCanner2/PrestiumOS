@@ -11,9 +11,13 @@
 #   prestium-gajim-keys --check [JID]   the same checks as text (every account without JID); exit 1 on a failure
 #   prestium-gajim-keys --omemo-backup JID FILE.gajim-omemo.asc    back up the OMEMO device (Gajim closed)
 #   prestium-gajim-keys --omemo-restore JID FILE.gajim-omemo.asc   restore it (Gajim closed)
-# It runs the system gpg (/usr/local/lib/prestium-keys/gajim_keys.py), has no network access and never
-# sees a passphrase: GnuPG asks in its own prompt. Confined by AppArmor (usr.local.bin.prestium-gajim-keys).
-import os, sys, threading
+#     (the passphrase is asked on the terminal, twice for a backup; or --passphrase-fd N before JID reads
+#     one line from file descriptor N)
+# It runs the system gpg (/usr/local/lib/prestium-keys/gajim_keys.py) and has no network access. 2.1.2:
+# it asks for passphrases itself (a hidden entry in the window, or the terminal) and hands them to gpg on
+# a pipe, never in arguments, the environment, a file or a log (GnuPG's own pinentry prompt never
+# appeared in the confined tool; see gajim_keys.py). Confined by AppArmor (usr.local.bin.prestium-gajim-keys).
+import getpass, os, sys, threading
 
 sys.dont_write_bytecode = True      # no __pycache__ next to the shipped library
 sys.pycache_prefix = "/nonexistent/prestium-pycache"   # and never read one from there
@@ -49,19 +53,57 @@ def cli(argv):
     return 0 if ok else 1
 
 
+def read_passphrase_fd(fd):
+    """One line from file descriptor fd (--passphrase-fd), without its line break."""
+    with os.fdopen(fd, "rb", closefd=True) as f:
+        line = f.readline(gk.MAX_PASSPHRASE + 2)
+    return line.rstrip(b"\n").rstrip(b"\r").decode("utf-8", "replace")
+
+
+def tty_passphrase(new):
+    """The passphrase from the terminal (twice for a new one); KeyError_ without a terminal."""
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))
+    except OSError:
+        raise gk.KeyError_("no terminal to ask for the passphrase on; use --passphrase-fd N")
+    if not new:
+        return getpass.getpass("Passphrase of the backup: ")
+    pp = getpass.getpass("New passphrase for the backup (at least %d characters): " % gk.MIN_NEW_PASSPHRASE)
+    why = gk.passphrase_problem(pp, new=True)
+    if why:
+        raise gk.KeyError_(why)
+    if getpass.getpass("The same passphrase again: ") != pp:
+        raise gk.KeyError_("the two passphrases differ")
+    return pp
+
+
 def omemo_cli(argv):
-    """--omemo-backup / --omemo-restore JID FILE; GnuPG asks for the passphrase in its own prompt."""
+    """--omemo-backup / --omemo-restore [--passphrase-fd N] JID FILE; the passphrase from the terminal
+    (twice for a backup) or one line from file descriptor N."""
+    fd = None
+    if len(argv) == 5 and argv[1] == "--passphrase-fd" and argv[2].isdigit() and int(argv[2]) > 2:
+        fd = int(argv[2])
+        argv = [argv[0]] + argv[3:]
     if len(argv) != 3 or not gk.valid_jid(argv[1]):
-        print("usage: prestium-gajim-keys %s name@server FILE%s" % (argv[0], gk.OMEMO_SUFFIX))
+        print("usage: prestium-gajim-keys %s [--passphrase-fd N] name@server FILE%s" % (argv[0], gk.OMEMO_SUFFIX))
         return 2
     op, jid, path = argv
     try:
+        # the cheap refusals first, before a passphrase is asked for
+        if op == "--omemo-backup" and not path.endswith(gk.OMEMO_SUFFIX):
+            raise gk.KeyError_("the backup file name must end in %s" % gk.OMEMO_SUFFIX)
+        if op == "--omemo-restore" and not os.path.isfile(path):
+            raise gk.KeyError_("no such file: %s" % path)
+        try:
+            pp = read_passphrase_fd(fd) if fd is not None else tty_passphrase(new=op == "--omemo-backup")
+        except (EOFError, KeyboardInterrupt):
+            raise gk.KeyError_("no passphrase was entered")
         if op == "--omemo-backup":
-            info = gk.omemo_backup(jid, path)
+            info = gk.omemo_backup(jid, path, passphrase=pp)
             print("OMEMO backup written to %s\n%s\nKeep its passphrase: the backup can't be restored without it."
                   % (path, info.summary()))
         else:
-            bk = gk.omemo_read_backup(path)
+            bk = gk.omemo_read_backup(path, passphrase=pp)
             info, kept = gk.omemo_restore(jid, bk)
             print("OMEMO restored for %s (backup of %s)\n%s%s" % (jid, bk.meta.get("created", "?"), info.summary(),
                   ("\nThe previous database is kept as %s" % kept) if kept else ""))
@@ -80,7 +122,8 @@ if len(sys.argv) > 1 and sys.argv[1] in ("--omemo-backup", "--omemo-restore"):
     sys.exit(omemo_cli(sys.argv[1:]))
 if len(sys.argv) > 1 and sys.argv[1] in ("--help", "-h"):
     print("usage: prestium-gajim-keys [--check [name@server]]\n"
-          "       prestium-gajim-keys --omemo-backup|--omemo-restore name@server FILE%s" % gk.OMEMO_SUFFIX)
+          "       prestium-gajim-keys --omemo-backup|--omemo-restore [--passphrase-fd N] name@server FILE%s"
+          % gk.OMEMO_SUFFIX)
     sys.exit(0)
 
 # Prestium's GTK 3 style from the root-owned directory, as the Browser Updater (the user's ~/.config is not read)
@@ -304,8 +347,7 @@ class Window(Gtk.ApplicationWindow):
             if not u.revoked:
                 if u.text.startswith("xmpp:") and u.text != first:
                     p = Gtk.Button(label="Make primary")
-                    p.connect("clicked", lambda _b, t=u.text: self.write(home, "Making %s the primary user ID…" % t,
-                                                                         gk.primary_uid, home, k.fpr, t))
+                    p.connect("clicked", lambda _b, t=u.text: self.on_primary(home, k, t))
                     r.pack_end(p, False, False, 0)
                 if not needed:      # the user ID Gajim needs is never offered (see uid_needed)
                     rv = Gtk.Button(label="Revoke user ID…")
@@ -362,10 +404,10 @@ class Window(Gtk.ApplicationWindow):
             o.pack_start(wrap_label("Gajim is running: quit Gajim to back up or restore its OMEMO device."), False, False, 0)
 
     def omemo_run(self, text, fn, finish):
-        """Run an OMEMO step in a thread (GnuPG may wait on its passphrase prompt), then finish(res, err)."""
+        """Run an OMEMO step in a thread (the key derivation takes a few seconds), then finish(res, err)."""
         if self.busy:
             return
-        self.set_busy(True, text + " GnuPG asks for the passphrase in its own window.")
+        self.set_busy(True, text)
 
         def run():
             try:
@@ -391,7 +433,7 @@ class Window(Gtk.ApplicationWindow):
         d.set_current_name(jid + gk.OMEMO_SUFFIX)
         d.set_extra_widget(wrap_label("The file holds this device's ID, its identity key (secret), the sessions "
                                       "with your contacts and the trust you gave their keys. It is encrypted "
-                                      "(AES-256) with a new passphrase that GnuPG asks for; keep that passphrase. "
+                                      "(AES-256) with a new passphrase you choose next; keep that passphrase. "
                                       "Save it in Documents or on a USB stick (the name must end in %s)."
                                       % gk.OMEMO_SUFFIX))
         r, path = d.run(), d.get_filename()
@@ -400,6 +442,10 @@ class Window(Gtk.ApplicationWindow):
             return
         if not path.endswith(gk.OMEMO_SUFFIX):
             path += gk.OMEMO_SUFFIX
+        pp = self.ask_passphrase("Back Up OMEMO Device", "Choose a passphrase for the OMEMO backup of %s. The backup "
+                                 "can't be restored without it." % jid, new=True)
+        if pp is None:
+            return
 
         def finish(info, err):
             self.refresh()
@@ -409,7 +455,7 @@ class Window(Gtk.ApplicationWindow):
                 self.message(Gtk.MessageType.INFO, "OMEMO backup saved", "%s\n\n%s\n\nTo use this device again "
                              "after a restart, press Restore OMEMO… here before Gajim connects the account. Back up "
                              "again whenever you quit Gajim: the sessions change with every message." % (path, info.summary()))
-        self.omemo_run("Writing the OMEMO backup…", lambda: gk.omemo_backup(jid, path), finish)
+        self.omemo_run("Writing the OMEMO backup…", lambda: gk.omemo_backup(jid, path, passphrase=pp), finish)
 
     def on_omemo_restore(self, jid):
         d = Gtk.FileChooserDialog(title="Restore OMEMO Device", transient_for=self, action=Gtk.FileChooserAction.OPEN)
@@ -421,6 +467,9 @@ class Window(Gtk.ApplicationWindow):
         r, path = d.run(), d.get_filename()
         d.destroy()
         if r != Gtk.ResponseType.OK or not path:
+            return
+        pp = self.ask_passphrase("Restore OMEMO Device", "The passphrase of %s:" % os.path.basename(path))
+        if pp is None:
             return
 
         def opened(bk, err):
@@ -449,7 +498,7 @@ class Window(Gtk.ApplicationWindow):
                                      info.summary(), ("\nThe previous database: %s" % kept) if kept else "",
                                      LIVE_NOTE))
             self.omemo_run("Restoring OMEMO…", lambda: gk.omemo_restore(jid, bk), finish)
-        self.omemo_run("Opening the OMEMO backup…", lambda: gk.omemo_read_backup(path), opened)
+        self.omemo_run("Opening the OMEMO backup…", lambda: gk.omemo_read_backup(path, passphrase=pp), opened)
 
     def fill_contacts(self, jid, home):
         c = self.contacts
@@ -519,6 +568,45 @@ class Window(Gtk.ApplicationWindow):
         r = d.run(); d.destroy()
         return r == Gtk.ResponseType.OK
 
+    def ask_passphrase(self, title, text, new=False):
+        """The passphrase typed into a hidden entry (twice for a new one, at least gk.MIN_NEW_PASSPHRASE
+        characters), or None if cancelled. It only goes to gpg on a pipe (gajim_keys.gpg)."""
+        error = None
+        while True:
+            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+            d.set_default_size(420, -1)
+            box = d.get_content_area(); box.set_spacing(8); box.set_border_width(12)
+            box.pack_start(wrap_label(text), False, False, 0)
+            entries = []
+            for label in (("New passphrase (at least %d characters)" % gk.MIN_NEW_PASSPHRASE, "The same again")
+                          if new else ("Passphrase",)):
+                box.pack_start(wrap_label(label), False, False, 0)
+                e = Gtk.Entry(); e.set_visibility(False); e.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+                e.set_activates_default(True)
+                box.pack_start(e, False, False, 0)
+                entries.append(e)
+            if error:
+                box.pack_start(wrap_label("<b>%s</b>" % esc(error), markup=True), False, False, 0)
+            d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+            d.add_button("OK", Gtk.ResponseType.OK).get_style_context().add_class("suggested-action")
+            d.set_default_response(Gtk.ResponseType.OK)
+            d.show_all()
+            r = d.run()
+            got = [e.get_text() for e in entries]
+            d.destroy()
+            if r != Gtk.ResponseType.OK:
+                return None
+            error = gk.new_passphrase_problem(*got) if new else gk.passphrase_problem(got[0])
+            if not error:
+                return got[0]
+
+    def key_passphrase(self, home, k, why):
+        """(True, the key's passphrase or None for a key without one), or (False, None) if cancelled."""
+        if gk.key_protected(home, k) is not True:
+            return True, None
+        pp = self.ask_passphrase(TITLE, "%s needs the passphrase of key %s." % (why, gk.short_fpr(k.fpr)))
+        return pp is not None, pp
+
     def gajim_ok(self):
         """Before a change: Gajim must not be running (or the user goes on anyway)."""
         if not gk.gajim_running():
@@ -527,11 +615,11 @@ class Window(Gtk.ApplicationWindow):
                             "Continue anyway")
 
     def write(self, home, text, fn, *args, done=None):
-        """Run a change in a thread (gpg may wait on its passphrase prompt), then refresh."""
+        """Run a change in a thread, then refresh."""
         if self.busy or not self.gajim_ok():
             return
         self.touched.add(home)
-        self.set_busy(True, text + " GnuPG may ask for a passphrase in its own window.")
+        self.set_busy(True, text)
 
         def run():
             try:
@@ -570,10 +658,16 @@ class Window(Gtk.ApplicationWindow):
         d.show_all()
         r, protect = d.run(), pw.get_active()
         d.destroy()
-        if r == Gtk.ResponseType.OK:
-            self.write(home, "Generating a key…", lambda: gk.generate(jid, passphrase=protect),
-                       done=lambda fpr: self.message(Gtk.MessageType.INFO, "Key generated", gk.fmt_fpr(fpr) + "\n\n"
-                                                     + LIVE_NOTE))
+        if r != Gtk.ResponseType.OK:
+            return
+        pp = None
+        if protect:
+            pp = self.ask_passphrase("Generate Key", "Choose a passphrase for the new key of %s." % jid, new=True)
+            if pp is None:
+                return
+        self.write(home, "Generating a key…", lambda: gk.generate(jid, passphrase=pp),
+                   done=lambda fpr: self.message(Gtk.MessageType.INFO, "Key generated", gk.fmt_fpr(fpr) + "\n\n"
+                                                 + LIVE_NOTE))
 
     def on_import_kleopatra(self):
         jid = self.jid()
@@ -613,7 +707,13 @@ class Window(Gtk.ApplicationWindow):
         if r != Gtk.ResponseType.OK or not pick:
             return
         home = gk.homedir(jid)
-        self.write(home, "Importing the key…", gk.import_from_source, jid, pick[0].fpr, None, add_it,
+        k, want, pp = pick[0], "xmpp:" + jid, None
+        has = any(u.text == want and not u.revoked for u in k.uids)
+        if (add_it and not has) or (has and gk.gajim_uid(k) != want):   # then the copy is signed with the key
+            ok, pp = self.key_passphrase(gk.GNUPG, k, "Adding or promoting the user ID %s" % want)
+            if not ok:
+                return
+        self.write(home, "Importing the key…", gk.import_from_source, jid, k.fpr, None, add_it, None, pp,
                    done=lambda notes: self.message(Gtk.MessageType.INFO, "Key imported",
                                                    "\n".join((notes or []) + [LIVE_NOTE])))
 
@@ -627,7 +727,17 @@ class Window(Gtk.ApplicationWindow):
         d.destroy()
         if r != Gtk.ResponseType.OK or not path:
             return
-        self.write(gk.homedir(jid), "Importing %s…" % os.path.basename(path), gk.import_file, jid, path,
+        pp = None
+        try:
+            enc = gk.file_encrypted(path)
+        except gk.KeyError_ as e:
+            return self.message(Gtk.MessageType.ERROR, "That did not work", str(e))
+        if enc:
+            pp = self.ask_passphrase("Import a Key File", "%s is an encrypted backup. Its passphrase:"
+                                     % os.path.basename(path))
+            if pp is None:
+                return
+        self.write(gk.homedir(jid), "Importing %s…" % os.path.basename(path), gk.import_file, jid, path, None, pp,
                    done=lambda new: self.message(Gtk.MessageType.INFO, "Imported" if new else "Nothing new imported",
                                                  "\n".join(gk.fmt_fpr(f) for f in new) or
                                                  "The file held no secret key that was not already here."))
@@ -646,7 +756,14 @@ class Window(Gtk.ApplicationWindow):
         r, uid = d.run(), e.get_text().strip()
         d.destroy()
         if r == Gtk.ResponseType.OK and uid:
-            self.write(home, "Adding %s…" % uid, gk.add_uid, home, k.fpr, uid)
+            ok, pp = self.key_passphrase(home, k, "Adding a user ID")
+            if ok:
+                self.write(home, "Adding %s…" % uid, gk.add_uid, home, k.fpr, uid, pp)
+
+    def on_primary(self, home, k, uid):
+        ok, pp = self.key_passphrase(home, k, "Making a user ID primary")
+        if ok:
+            self.write(home, "Making %s the primary user ID…" % uid, gk.primary_uid, home, k.fpr, uid, pp)
 
     def on_revoke(self, jid, home, k, uid):
         if any(u.text == uid and uid_needed(jid, u) for u in k.uids):
@@ -659,7 +776,9 @@ class Window(Gtk.ApplicationWindow):
                         "for %s in Gajim. A revoked user ID stays on the key, marked as no longer valid; it can't be "
                         "undone. Gajim publishes the change when the account next connects." % jid + extra,
                         "Revoke user ID", destructive=True):
-            self.write(home, "Revoking %s…" % uid, gk.revoke_uid, home, k.fpr, uid)
+            ok, pp = self.key_passphrase(home, k, "Revoking a user ID")
+            if ok:
+                self.write(home, "Revoking %s…" % uid, gk.revoke_uid, home, k.fpr, uid, pp)
 
     def on_delete(self, jid, home, k):
         if self.confirm("Delete key %s?" % gk.short_fpr(k.fpr), "The secret and public key are removed from Gajim's "
@@ -668,9 +787,10 @@ class Window(Gtk.ApplicationWindow):
             self.write(home, "Deleting the key…", gk.delete_key, home, k.fpr)
 
     def on_backup(self, jid, home, k):
-        prot = gk.key_protected(home, k)
-        how = ("The file is protected by the key's own passphrase (GnuPG asks for it)." if prot else
-               "This key has no passphrase, so the file is encrypted with a new passphrase that GnuPG asks for. "
+        wraps = gk.backup_wraps(jid, k.fpr, home)
+        how = ("The file is protected by the key's own passphrase (you type it next, to export the key)."
+               if not wraps else
+               "This key has no passphrase, so the file is encrypted with a new passphrase you choose next. "
                "Keep that passphrase: the backup can't be restored without it.")
         d = Gtk.FileChooserDialog(title="Back Up Key", transient_for=self, action=Gtk.FileChooserAction.SAVE)
         d.add_button("Cancel", Gtk.ResponseType.CANCEL)
@@ -688,11 +808,18 @@ class Window(Gtk.ApplicationWindow):
             path += gk.BACKUP_SUFFIX
         if self.busy:
             return
-        self.set_busy(True, "Writing the backup… GnuPG may ask for a passphrase in its own window.")
+        if wraps:
+            pp = self.ask_passphrase("Back Up Key", "Choose a passphrase for the backup of key %s." % gk.short_fpr(k.fpr),
+                                     new=True)
+        else:
+            pp = self.ask_passphrase("Back Up Key", "The passphrase of key %s, to export it:" % gk.short_fpr(k.fpr))
+        if pp is None:
+            return
+        self.set_busy(True, "Writing the backup…")
 
         def run():
             try:
-                res, err = gk.backup(jid, k.fpr, path, home), None
+                res, err = gk.backup(jid, k.fpr, path, home, passphrase=pp), None
             except gk.KeyError_ as e:
                 res, err = None, str(e)
             GLib.idle_add(finish, res, err)

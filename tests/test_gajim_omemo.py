@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prestium 2.1.2 (PRE-11): Gajim OpenPGP Keys backs up and restores an account's OMEMO device, Gajim
 2.1's ~/.local/share/gajim/omemo_<JID>.db (device ID, identity key pair, prekeys, sessions, contacts'
-identity keys and trust). With the real gpg (loopback passphrase) in temporary homes, and the database
+identity keys and trust). With the real gpg (the passphrase on a pipe, 2.1.2) in temporary homes, and the database
 made by Gajim's own OMEMOStorage and omemo_dr's session manager (in a separate Python: Gajim loads GTK 4):
 the backup is armored and encrypted, mode 600, never overwrites and is refused while Gajim runs or after
 an unclean close; a wrong passphrase, an unencrypted file, another account's backup and damaged or
@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.join(INC, "usr", "local", "lib", "prestium-keys"))
 import gajim_keys as gk  # noqa: E402
 
 JID = "alice@example.i2p"
-PW = ["--pinentry-mode", "loopback", "--passphrase", "correct horse"]
+PP = "correct horse"
+PW = ["--pinentry-mode", "loopback", "--passphrase", PP]     # the fixtures' own gpg runs only
 HAVE_GPG = shutil.which("gpg") is not None
 GAJIM_STORAGE = "/usr/lib/python3/dist-packages/gajim/common/storage/omemo.py"
 HAVE_GAJIM = os.path.isfile(GAJIM_STORAGE) and all(importlib.util.find_spec(m) is not None for m in ("gajim", "omemo_dr"))
@@ -76,18 +77,16 @@ class Omemo(unittest.TestCase):
         gk.HOME = os.path.join(self.t, "home")
         gk.DATA = os.path.join(gk.HOME, ".local/share/gajim")
         os.makedirs(gk.DATA)
-        gk.TEST_GPG_ARGS[:] = PW
         self.db = gk.omemo_db(JID)
         self.orig = gajim_db(self.db)
         self.dest = os.path.join(self.t, JID + gk.OMEMO_SUFFIX)
 
     def tearDown(self):
-        gk.TEST_GPG_ARGS[:] = []
         (gk.HOME, gk.DATA) = self.saved
         shutil.rmtree(self.t, ignore_errors=True)
 
     def backup(self):
-        return gk.omemo_backup(JID, self.dest, gajim_is_running=False)
+        return gk.omemo_backup(JID, self.dest, gajim_is_running=False, passphrase=PP)
 
     # ------------------------------------------------------------------------- where and what
     def test_path_and_status(self):
@@ -150,7 +149,7 @@ class Omemo(unittest.TestCase):
         self.assertNotEqual(other["device_id"], self.orig["device_id"])
         with open(self.db + "-wal", "wb") as f:            # and left a WAL that belongs to it
             f.write(b"w" * 64)
-        bk = gk.omemo_read_backup(self.dest)
+        bk = gk.omemo_read_backup(self.dest, PP)
         self.assertEqual((bk.account, bk.meta["device_id"]), (JID, self.orig["device_id"]))
         info, kept = gk.omemo_restore(JID, bk, gajim_is_running=False)
         self.assertEqual(rd(self.db), before)
@@ -168,32 +167,32 @@ class Omemo(unittest.TestCase):
     def test_restore_into_empty_data_dir(self):
         self.backup()
         shutil.rmtree(gk.DATA)
-        info, kept = gk.omemo_restore(JID, gk.omemo_read_backup(self.dest), gajim_is_running=False)
+        info, kept = gk.omemo_restore(JID, gk.omemo_read_backup(self.dest, PP), gajim_is_running=False)
         self.assertIsNone(kept)
         self.assertEqual(info.device_id, self.orig["device_id"])
         self.assertEqual(oct(os.stat(gk.DATA).st_mode & 0o777), "0o700")
 
     def test_restore_refusals_change_nothing(self):
         self.backup()
-        bk = gk.omemo_read_backup(self.dest)
+        bk = gk.omemo_read_backup(self.dest, PP)
         snap = rd(self.db)
         with self.assertRaises(gk.KeyError_):
             gk.omemo_restore(JID, bk, gajim_is_running=True)
         with self.assertRaises(gk.KeyError_) as c:
             gk.omemo_restore("bob@example.i2p", bk, gajim_is_running=False)
         self.assertIn("for alice@example.i2p", str(c.exception))
-        gk.TEST_GPG_ARGS[:] = ["--pinentry-mode", "loopback", "--passphrase", "wrong"]
         with self.assertRaises(gk.KeyError_) as c:
-            gk.omemo_read_backup(self.dest)
+            gk.omemo_read_backup(self.dest, "wrong")
         self.assertIn("Wrong passphrase", str(c.exception))
-        gk.TEST_GPG_ARGS[:] = PW
+        with self.assertRaises(gk.KeyError_):
+            gk.omemo_read_backup(self.dest)                   # no passphrase: refused, no prompt
         # an armored but unencrypted message (gpg --store) is not a backup
         plain = gk.OMEMO_MAGIC + json.dumps(bk.meta).encode() + b"\n" + bk.data
         raw = subprocess.run(["gpg", "--batch", "--armor", "--store"], input=plain, capture_output=True, check=True).stdout
         p = os.path.join(self.t, "plain" + gk.OMEMO_SUFFIX)
         wr(p, raw)
         with self.assertRaises(gk.KeyError_) as c:
-            gk.omemo_read_backup(p)
+            gk.omemo_read_backup(p, PP)
         self.assertIn("not decrypted", str(c.exception))
         # an OpenPGP key backup is not an OMEMO backup
         q = os.path.join(self.t, "q" + gk.OMEMO_SUFFIX)
@@ -201,7 +200,7 @@ class Omemo(unittest.TestCase):
                              input=b"-----BEGIN PGP " + b"PRIVATE KEY BLOCK-----", capture_output=True, check=True).stdout
         wr(q, enc)
         with self.assertRaises(gk.KeyError_):
-            gk.omemo_read_backup(q)
+            gk.omemo_read_backup(q, PP)
         subprocess.run(["gpgconf", "--homedir", self.t, "--kill", "all"], capture_output=True)
         # a header that does not match the database
         bad = gk.OmemoBackup(dict(bk.meta, account="alice@example.i2p"), bk.info, bk.data[:-4096])
@@ -240,7 +239,9 @@ class Omemo(unittest.TestCase):
     # ---------------------------------------------------------------------------- front ends
     def test_command_line(self):
         env = dict(os.environ, HOME=gk.HOME)
-        run = lambda *a: subprocess.run([sys.executable, "-I", BIN, *a], capture_output=True, text=True, env=env, timeout=120)
+        # a new session: no controlling terminal, so no prompt can wait on one
+        run = lambda *a, **kw: subprocess.run([sys.executable, "-I", BIN, *a], capture_output=True, text=True, env=env,
+                                              timeout=120, start_new_session=True, **kw)
         self.assertEqual(run("--omemo-backup", JID).returncode, 2)
         self.assertEqual(run("--omemo-restore", "../x", self.dest).returncode, 2)
         p = run("--omemo-backup", JID, os.path.join(self.t, "x.asc"))
@@ -249,6 +250,31 @@ class Omemo(unittest.TestCase):
         p = run("--omemo-restore", JID, os.path.join(self.t, "missing" + gk.OMEMO_SUFFIX))
         self.assertEqual(p.returncode, 1)
         self.assertIn("Not done", p.stderr)
+        p = run("--omemo-backup", JID, self.dest)            # no terminal and no --passphrase-fd
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("--passphrase-fd", p.stderr)
+        self.assertFalse(os.path.exists(self.dest))
+
+        def with_fd(text, *a):
+            r, w = os.pipe()
+            os.write(w, text.encode() + b"\n"); os.close(w)
+            try:
+                return run(a[0], "--passphrase-fd", str(r), *a[1:], pass_fds=(r,))
+            finally:
+                os.close(r)
+        p = with_fd("short", "--omemo-backup", JID, self.dest)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("at least", p.stderr)
+        p = with_fd(PP, "--omemo-backup", JID, self.dest)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn(PP, p.stdout + p.stderr)
+        p = with_fd("wrong", "--omemo-restore", JID, self.dest)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("Wrong passphrase", p.stderr)
+        p = with_fd(PP, "--omemo-restore", JID, self.dest)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("OMEMO restored", p.stdout)
+        self.assertEqual(gk.omemo_inspect(rd(self.db)).device_id, self.orig["device_id"])
         p = run("--check", JID)
         self.assertIn("OMEMO: device ID %d" % self.orig["device_id"], p.stdout)
         self.assertIn("--omemo-backup", run("--help").stdout)
@@ -256,12 +282,16 @@ class Omemo(unittest.TestCase):
     def test_window_has_omemo_section(self):
         src = rd(BIN, "r")
         for s in ('Gtk.Frame(label=" OMEMO device ")', 'label="Back up OMEMO…"', 'label="Restore OMEMO…"',
-                  "gk.omemo_backup(jid, path)", "gk.omemo_read_backup(path)", "gk.omemo_restore(jid, bk)",
+                  "gk.omemo_backup(jid, path, passphrase=pp)", "gk.omemo_read_backup(path, passphrase=pp)",
+                  "gk.omemo_restore(jid, bk)",
                   "self.fill_omemo(jid)"):
             self.assertIn(s, src)
         body = src[src.index("def fill_omemo"):src.index("def omemo_run")]
         self.assertIn("not running", body)               # both buttons off while Gajim runs
-        self.assertNotIn("--passphrase", src)
+        self.assertNotIn('"--passphrase"', src)        # never a passphrase in gpg's arguments
+        body = src[src.index("def on_omemo_backup"):src.index("def fill_contacts")]
+        self.assertEqual(body.count("self.ask_passphrase("), 2)  # backup (new, typed twice) and restore
+        self.assertIn("new=True", body)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,13 @@ grep -Eq 'socket|urllib|http\.client|requests' "$I/usr/local/lib/prestium-keys/g
   && no "network code in the tool" || ok "no network code"
 grep -Eq '"--(keyserver|recv-keys|send-keys|search-keys|refresh-keys|locate-keys)"' "$I/usr/local/lib/prestium-keys/gajim_keys.py" \
   && no "keyserver use" || ok "no keyserver use"
-grep -Eq 'set_visibility\(False\)|getpass|"--passphrase"' "$I/usr/local/bin/prestium-gajim-keys" && no "the window asks for a passphrase" || ok "no passphrase entry in the window (pinentry only)"
+# 2.1.2: pinentry never showed a prompt in the confined tool; it asks itself and pipes the passphrase to gpg
+grep -q 'set_visibility(False)' "$I/usr/local/bin/prestium-gajim-keys" && ok "the window asks for passphrases in hidden entries" || no "no passphrase entry in the window"
+grep -q '"--passphrase-fd", str(r)' "$I/usr/local/lib/prestium-keys/gajim_keys.py" && grep -q 'pass_fds=fds' "$I/usr/local/lib/prestium-keys/gajim_keys.py" \
+  && ok "the library hands a passphrase to gpg on a pipe (--passphrase-fd)" || no "no --passphrase-fd pipe"
+grep -q 'cmd += \["--pinentry-mode", "error"\]' "$I/usr/local/lib/prestium-keys/gajim_keys.py" && ok "its other gpg calls never start a pinentry" || no "pinentry-mode error missing"
+grep -Eq '"--passphrase-fd", *"?-?[0-9]|--passphrase-file|environ\[[^]]*(PASS|pass)' "$I/usr/local/lib/prestium-keys/gajim_keys.py" "$I/usr/local/bin/prestium-gajim-keys" \
+  && no "a passphrase from a file, a fixed descriptor or the environment" || ok "no passphrase file, fixed descriptor or environment variable"
 grep -n '"--passphrase"' "$I/usr/local/lib/prestium-keys/gajim_keys.py" | grep -vq '"--passphrase", ""\]' && no "the library passes a passphrase other than the empty one" || ok "the library passes only an empty passphrase (a key without one, as Gajim's)"
 
 # ------------------------------------------------------------------------------------ compiled
@@ -164,6 +170,9 @@ allow $M "/media/user/USB STICK/alice@example.org.gajim-key.asc" r
 deny $M $H/.ssh/id_ed25519 r
 deny $M $H/.local/share/keyrings/login.keyring r
 deny $M /run/user/1000/bus rw
+allow $M /dev/tty rw
+allow $M /dev/pts/3 rw
+deny $M /dev/tty1 rw
 deny $M /run/user/1000/wayland-0 rw
 allow $M /run/prestium-wl/1000/apps rw
 # gpg, gpg-agent and keyboxd (strace)

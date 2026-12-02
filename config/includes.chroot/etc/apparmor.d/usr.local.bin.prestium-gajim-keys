@@ -11,7 +11,11 @@
 # at all: to import, the app copies ~/.gnupg's public keyring into a private /tmp/prestium-keys-*/
 # directory for gpg to read, and copies the (still passphrase-protected) secret key files itself. So
 # nothing writes, locks or starts anything in ~/.gnupg (no lock files, no agent, no keyboxd there).
-# A passphrase prompt runs in prestium_pinentry. Not yet tested on a booted ISO.
+# 2.1.2: the tool asks for passphrases itself (its window, or the terminal for --omemo-backup/-restore)
+# and hands them to gpg on an inherited pipe (--pinentry-mode loopback --passphrase-fd); its other gpg
+# calls run with --pinentry-mode error. The pinentry rule in the child stays for Gajim: an agent this
+# tool started serves Gajim's gpg too (same keyrings, same runtime directory). Not yet tested on a
+# booted ISO.
 abi <abi/4.0>,
 include <tunables/global>
 
@@ -33,6 +37,9 @@ profile prestium_gajim_keys /usr/local/bin/prestium-gajim-keys {
   /usr/lib/python3.*/** mr,
   /usr/local/lib/prestium-keys/ r,
   /usr/local/lib/prestium-keys/*.py r,
+  # the command line's passphrase prompt (getpass on the controlling terminal)
+  /dev/tty rw,
+  owner /dev/pts/[0-9]* rw,
   # "is Gajim running?": the command lines of the user's own processes, nothing else of them
   @{PROC}/ r,
   owner @{PROC}/[0-9]*/cmdline r,
