@@ -34,7 +34,7 @@ t(decide(U + "loop-setup", {}) === "yes", "VeraCrypt file containers (loop-setup
 t(decide(U + "encrypted-unlock-system", {}, other) === "default", "another user: not granted");
 t(decide("org.freedesktop.systemd1.manage-units", { unit: "i2pd.service", verb: "restart" }) === "default", "i2pd restart: not granted (admin auth)");
 t(decide("org.freedesktop.login1.power-off", {}) === "yes", "power-off: allowed");
-t(decide("org.freedesktop.NetworkManager.settings.modify.system", {}) === "yes", "NetworkManager: saving Wi-Fi networks still allowed (nm-applet)");
+t(decide("org.freedesktop.NetworkManager.settings.modify.system", {}) === "yes", "NetworkManager: saving network connections still allowed (nm-applet)");
 t(decide("org.freedesktop.NetworkManager.wifi.share.open", {}) === "default", "NetworkManager hotspot: not granted");
 process.exit(bad);
 JS
