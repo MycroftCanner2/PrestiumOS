@@ -330,8 +330,12 @@ class Unit(unittest.TestCase):
         with self.assertRaises(self.m.Fail) as c:
             self.m.apt_simulate(deb)
         self.assertIn("prestium-no-such-package", str(c.exception))
-        dry = subprocess.run(["dpkg", "--dry-run", "-i", deb], capture_output=True, text=True)
-        self.assertEqual(dry.returncode, 0, "dpkg --dry-run -i does not report the unmet dependency")
+        # 2.1.2 (review 2, L12): dpkg wants ldconfig and start-stop-daemon in PATH (/usr/sbin, /sbin),
+        # which a user's PATH may lack; the message says what was expected (dpkg accepting the fixture)
+        env = dict(os.environ, PATH=os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/sbin:/sbin")
+        dry = subprocess.run(["dpkg", "--dry-run", "-i", deb], capture_output=True, text=True, env=env)
+        self.assertEqual(dry.returncode, 0, "dpkg --dry-run -i was expected to accept the fixture (it does not check "
+                         "Depends, which is why apt-get -s is used), but it failed: " + (dry.stderr or dry.stdout).strip()[-300:])
 
     # ---------------------------------------------------------------- running-process scan
     def scan_setup(self):

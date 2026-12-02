@@ -260,6 +260,47 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   network database still hold the address; anything that reaches 7070 directly (only the filter's uid
   can) sees everything. Not tried on a booted ISO (the test runs the filter against a stand-in console
   with i2pd 3.0.0's markup). Tests: `tests/test_i2pconsole_proxy.py`, `tests/test_firewall_netns.sh`.
+- **Second outside review (December 2026): sandboxing and smaller fixes.**
+  - i2pd no longer sees `/home`: `ProtectHome=tmpfs` (was `read-only`, which left all of
+    `/home/user` readable to it) with only `/home/user/Torrents` bound back in, writable
+    (`zz-torrents.conf` `BindPaths=`); its data stays in `/var/lib/i2pd`. i2pd and both The Lounge
+    services get `SystemCallFilter=@system-service ~@privileged` (EPERM for anything else). Checked with
+    strace on the built chroot: i2pd (torrents client, console, proxy, a reload and a shutdown; 60
+    syscalls) and The Lounge (start-up and serving the web client; 70 syscalls) use nothing outside the
+    filter. Neither was traced with a network (no reseed, no tunnels, no IRC connection).
+  - Mounts through udisks are limited to vfat, exfat, ntfs/ntfs3, ext2/3/4, iso9660 and udf
+    (`49-prestium-veracrypt.rules`, by the `id.type` udisks passes), for any user and any disk, so a
+    crafted image can't reach the btrfs, xfs, f2fs, hfsplus, squashfs or other large filesystem
+    parsers. VeraCrypt volumes formatted FAT, exFAT, NTFS or ext still unlock and mount; a Btrfs- or
+    XFS-formatted one, or such a USB drive, no longer mounts. NetworkManager's `settings.modify.*`
+    grants stay (nm-applet needs them to save a Wi-Fi network; prestium-mac-guard undoes MAC, IPv6 and
+    sharing changes) and are now explained in the rule.
+  - "user" can no longer restart i2pd without a password: the polkit `manage-units` grant and the
+    sudoers `systemctl restart i2pd` entry are gone (nothing used them; the I2P Connection Assistant
+    restarts i2pd through prestium-i2p-mode after the broker's confirmation). The torrent launcher's
+    error messages now say to restart the computer.
+  - The Wayland broker locks the compositor's full socket through an `O_PATH|O_NOFOLLOW` descriptor
+    (`lock_socket`, chown/chmod through `/proc/self/fd`, same inode checked afterwards): a link
+    swapped in at that name in the user's runtime directory can't redirect the chmod any more.
+  - The shutdown memory wipe prints "memory wipe done" only when every session directory was emptied
+    and the old root is detached; otherwise "memory wipe INCOMPLETE" and what was left (busybox `ls`
+    is now in the initramfs for the check).
+  - The browsers' bubblewrap sandbox passes `--cap-drop ALL` (bwrap already dropped every capability
+    for an unprivileged sandbox; now it is explicit) and hides, under empty tmpfs, settings and `/sys`
+    entries a browser never reads: `/etc/tor` (bridge lines), `/etc/NetworkManager`, `/etc/i2pd`,
+    `/etc/wpa_supplicant`, `/etc/ssh`, `/etc/ferm`, `/etc/sudoers.d`, `/etc/polkit-1`,
+    `/etc/apparmor.d`, `/etc/udisks2`, `/sys/firmware`, `/sys/class/net`, `/sys/class/dmi`,
+    `/sys/devices/virtual/dmi`. `/etc` and `/sys` otherwise stay read-only binds, and the browsers'
+    AppArmor profiles stay the main limit; no seccomp filter was added to the browsers' parent process
+    (their content processes have Firefox's own, and a filter there can only be tried in a live session).
+  - ModemManager is no longer started at boot (NetworkManager still starts it over D-Bus for a
+    mobile-broadband modem), and ifupdown-wait-online is not enabled (ifupdown manages no interface).
+  Tests: `tests/test_service_hardening.sh` (new lines), `tests/test_polkit_rules.sh` (the rules
+  evaluated with node), `tests/test_wl_broker_lock.py`, `tests/test_initramfs_shutdown.sh`,
+  `tests/test_browser_sandbox_mounts.sh` (the sandbox started with bwrap), `tests/test_boot_services.sh`.
+  Not yet tried on a booted ISO: i2pd and The Lounge under the filter with a network, the torrents
+  folder through the bind, mounting real drives of each type, the wipe message at a real shutdown,
+  the browsers with the hidden directories, ModemManager's D-Bus start.
 
 ### New
 - **OMEMO device backup in Gajim OpenPGP Keys.** Gajim 2.1 keeps an account's OMEMO device ID,
@@ -325,6 +366,37 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   version with a torrent has a dated section, an unreleased one has no torrent).
 - **Tests.** `tests/test_mac_guard_dbus.py` waits for the flag file and the egress filter instead of
   reading them once (it failed now and then under load).
+- **Build provenance (second outside review).** The tree records the commit its build stages came from
+  (`.build/prestium-source`); `build.sh` run from another commit without `--clean` stops (live-build
+  would reuse the old chroot or finished image under the new commit's name), unless
+  `PRESTIUM_ALLOW_MIXED_SOURCE=1`, and then the manifest names both commits. Only the image this tree's
+  binary stage made is named and checksummed (`.build/prestium-image`; the old `ls -t` glob also
+  matched `Prestium-2.1.2-amd64.iso` itself), and a stale image under live-build's output names is
+  removed first. `--resume` undoes an interrupted chroot swap step by step (each rename checked, no
+  `rm -rf` while something is mounted below `chroot/`, `--one-file-system`), and finishes a swap that
+  stopped between its renames. Test: `tests/test_build_provenance.sh`.
+- **uBlock Origin pin and floor; resolved versions in the manifest.** `UBLOCK_MIN_VERSION` (1.77.4)
+  refuses an older release, `PRESTIUM_UBLOCK_VERSION` + `PRESTIUM_UBLOCK_SHA256` pin one
+  (`scripts/amo-latest.py fetch OUT --version V --min M`: AMO's own file for that version, which must
+  be listed and public, with the same Mozilla signature checks). `PRESTIUM_REQUIRE_PINS=1` stops a build
+  in which Tor Browser, Feather or uBlock Origin is still "latest" (release checklist). The manifest
+  gets `ublock_origin:` and `third_party_resolved:` lines (version, SHA-256, pinned or newest with its
+  floor; i2pd marked SHA-256 only, since PurpleI2P publishes no signature). Tests: new lines in
+  `tests/test_ublock_latest.py`.
+- **Hooks fail loudly.** Hook 0010 stops the build when a security-relevant optional package
+  (`REQUIRED`: libpam-systemd, login.defs, sqv, initramfs-tools-bin, libapparmor1, libseccomp2,
+  libcryptsetup12, libnss3, libgcrypt20, libsodium23, libpolkit-agent-1-0, keepassxc-full) is missing
+  from the archive or not installed; every other skip or failure is a `W:` line and listed in
+  `optional-skipped.txt` / `optional-failed.txt`. Hook 0400 purges only what is installed and checks it
+  is gone, and a failed autoremove stops the build (was `|| true`). Test: `tests/test_hook_packages.sh`.
+- **CI skips.** `tests/ci.sh` reports a test that skipped itself (exit 77, or only `SKIP` lines) as
+  `SKIP` and one that skipped some checks as `OK ... (N checks skipped)`, and counts each kind;
+  `REQUIRE_NO_SKIP=1` fails on any skip, `PRESTIUM_MUST_RUN="..."` on a skip in the listed tests.
+  The default is unchanged (skips pass), so the suite still runs on a machine without a live session.
+  Four tests that skip as a whole now exit 77. Test: `tests/test_ci_skips.sh`.
+- **Tests.** `tests/test_shell_syntax.sh` runs the awk program of `prestium-i2pd-port` itself (it
+  tested a copy); `tests/test_browser_install.py` gives dpkg `/usr/sbin:/sbin` and says what it
+  expected when dpkg fails.
 
 ### quick_qubes only
 - **The MAC guard's IPv6 and shared-mode checks (F-21) cover Qubes OS's Xen cards too.** The F-09

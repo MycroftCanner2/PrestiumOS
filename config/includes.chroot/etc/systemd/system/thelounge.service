@@ -42,6 +42,12 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# 2.1.2 (review 2, M1): seccomp. Checked with strace (-f) on the built chroot: node running The
+# Lounge as its own uid, startup, serving the web client and its files (70 different syscalls,
+# io_uring probe included). All are in @system-service, none in @privileged; anything else gets EPERM.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
 IPAddressDeny=any
 IPAddressAllow=localhost
 

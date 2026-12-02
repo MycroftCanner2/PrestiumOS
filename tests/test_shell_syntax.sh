@@ -55,9 +55,15 @@ do
   fi
 done
 rm -rf "${TMPDIR:-/tmp}/prestium-pycache.$$"
-# awk dry-run for port+auth rewrite
-python3 - <<'PY'
-import subprocess, tempfile, textwrap, os
+# awk dry-run for port+auth rewrite. 2.1.2 (review 2, L11): the program is read from prestium-i2pd-port
+# itself (it was a copy here, which could drift from the script)
+python3 - "$root/config/includes.chroot/usr/local/sbin/prestium-i2pd-port" <<'PY'
+import re, subprocess, sys, textwrap
+src = open(sys.argv[1]).read()
+m = re.search(r"""^awk -v p="\$PORT" -v pass="\$CPASS" '\n(.*?)\n' "\$TMP" > "\$TMP\.new"$""", src, re.S | re.M)
+if not m:
+    print("FAIL awk port+auth rewrite: program not found in prestium-i2pd-port"); sys.exit(1)
+awk = m.group(1)
 conf = textwrap.dedent("""\
   # top
   port = 12345
@@ -70,44 +76,13 @@ conf = textwrap.dedent("""\
   [ntcp2]
   enabled = true
 """)
-awk = r'''
-  BEGIN { inhttp=0; done_port=0; saw_auth=0; saw_user=0; saw_pass=0 }
-  !done_port && /^\[/ {
-    print "port = " p; print ""; done_port=1
-  }
-  !done_port && /^port[ \t]*=/ { next }
-  /^\[http\]/ { inhttp=1; print; next }
-  /^\[/ {
-    if (inhttp) {
-      if (!saw_auth) print "auth = true"
-      if (!saw_user) print "user = i2pd"
-      if (!saw_pass) print "pass = " pass
-      inhttp=0
-    }
-    print; next
-  }
-  inhttp && /^auth[ \t]*=/ { print "auth = true"; saw_auth=1; next }
-  inhttp && /^user[ \t]*=/ { print "user = i2pd"; saw_user=1; next }
-  inhttp && /^pass[ \t]*=/ { print "pass = " pass; saw_pass=1; next }
-  inhttp && /^#[[:space:]]*auth([ \t]*=|$)/ { next }
-  inhttp && /^#[[:space:]]*user([ \t]*=|$)/ { next }
-  inhttp && /^#[[:space:]]*pass([ \t]*=|$)/ { next }
-  { print }
-  END {
-    if (inhttp) {
-      if (!saw_auth) print "auth = true"
-      if (!saw_user) print "user = i2pd"
-      if (!saw_pass) print "pass = " pass
-    }
-  }
-'''
-import subprocess
 out = subprocess.check_output(["awk", "-v", "p=20000", "-v", "pass=SecretPass1", awk], input=conf, text=True)
-assert "port = 20000" in out
-assert "auth = true" in out
-assert "user = i2pd" in out
-assert "pass = SecretPass1" in out
-assert "port = 12345" not in out
-print("OK   awk port+auth rewrite")
+lines = out.splitlines()
+ok = ("port = 20000" in lines and "auth = true" in lines and "user = i2pd" in lines and "pass = SecretPass1" in lines
+      and "port = 12345" not in lines and "port = 7070" in lines and "pass = changeme" not in out
+      and lines.index("port = 20000") < lines.index("[http]") < lines.index("pass = SecretPass1") < lines.index("[ntcp2]"))
+print(("OK   " if ok else "FAIL ") + "awk port+auth rewrite (the script's own program)")
+sys.exit(0 if ok else 1)
 PY
+[ $? = 0 ] || fail=1
 exit $fail

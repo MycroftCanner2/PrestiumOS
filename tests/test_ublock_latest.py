@@ -174,6 +174,47 @@ for f in ("usr/local/share/prestium-tor-browser/user.js",):
 for f in ("usr/share/librewolf/distribution/policies.json", "usr/share/prestium/opt-overlay/tor-browser/Browser/distribution/policies.json"):
     t = open(os.path.join(I, f)).read()
     check("extensions.update" not in t and '"ExtensionUpdate": false' not in t, f + ": add-on updates not disabled")
+
+# 2.1.2 (review 2, M4): a pinned version and a floor
+def api_pin(d, vd, want):
+    def fake(url, out, maxsize=None):
+        open(out, "w").write(json.dumps(vd if url.endswith("/versions/%s/" % want) else d))
+    amo.curl = fake
+    try:
+        return amo.api(W, want)
+    except amo.Bad as e:
+        return "ERR " + str(e)
+old_v = {"version": "1.70.0", "channel": "listed", "file": {
+    "url": "https://addons.mozilla.org/firefox/downloads/file/5000000/ublock_origin-1.70.0.xpi",
+    "hash": "sha256:" + "b" * 64, "size": 900, "status": "public"}}
+check(api_pin(good, old_v, "1.70.0") == ("1.70.0", old_v["file"]["url"], "b" * 64, 900), "API: a pinned version's own file is used, not current_version")
+check(str(api_pin(good, dict(old_v, version="1.70.1"), "1.70.0")).startswith("ERR"), "API: an answer for another version than the pinned one is refused")
+check(str(api_pin(good, dict(old_v, channel="unlisted"), "1.70.0")).startswith("ERR"), "API: an unlisted pinned version is refused")
+check(str(api_pin(dict(good, guid="x@y"), old_v, "1.70.0")).startswith("ERR"), "API: a pinned version still needs the right add-on guid")
+def fetch_err(*args, api_ret=None):
+    real = amo.api
+    if api_ret:
+        amo.api = lambda tmp, want=None: api_ret
+    try:
+        amo.main(["fetch", os.path.join(W, "x.xpi")] + list(args)); return None
+    except amo.Bad as e:
+        return str(e)
+    finally:
+        amo.api = real
+check("older than the minimum" in (fetch_err("--version", "1.70.0", "--min", "1.77.4") or ""), "fetch: a pin below the floor is refused before any download")
+check("refusing a downgrade" in (fetch_err("--min", "1.77.4", api_ret=("1.76.0", old_v["file"]["url"], "b" * 64, 900)) or ""),
+      "fetch: AMO's newest below the floor is refused (no downgrade)")
+import contextlib
+with contextlib.redirect_stderr(io.StringIO()):
+    usage = amo.main(["fetch", os.path.join(W, "x.xpi"), "--bogus", "1"])
+check(usage == 2, "fetch: an unknown option is a usage error")
+V = open(os.path.join(R, "thirdparty/versions.sh")).read()
+check("UBLOCK_VERSION=${PRESTIUM_UBLOCK_VERSION:-latest}" in V and "UBLOCK_SHA256=${PRESTIUM_UBLOCK_SHA256:-}" in V
+      and re.search(r"^UBLOCK_MIN_VERSION=[0-9.]+ ", V, re.M), "versions.sh: uBlock Origin pin, SHA-256 and floor")
+check('UB_ARGS=(--version "$UBLOCK_VERSION" --min "$UBLOCK_MIN_VERSION")' in F and 'UB_ARGS=(--min "$UBLOCK_MIN_VERSION")' in F
+      and 'pin UBLOCK "$UBW/ublock-origin.xpi" "$UBLOCK_SHA256"' in F, "fetch-thirdparty.sh: pin (with its SHA-256) and floor passed on")
+check('PRESTIUM_REQUIRE_PINS' in F and 'for v in TB_VERSION FEATHER_VERSION UBLOCK_VERSION' in F, "PRESTIUM_REQUIRE_PINS=1 refuses latest for all three")
+check('> "$S/resolved.txt"' in F and "resolved.txt" in open(os.path.join(R, "build.sh")).read(), "resolved versions and SHA-256 go into the manifest")
 shutil.rmtree(W, ignore_errors=True)
 print("ok" if not fails else "%d failed" % fails)
 sys.exit(1 if fails else 0)

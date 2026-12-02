@@ -10,7 +10,7 @@ CHK=$R/config/includes.chroot/usr/share/prestium/build/aa-attach-check.py
 H=$R/config/hooks/live/0600-prestium-apparmor.hook.chroot
 fail=0; ok(){ echo "OK   $*"; }; bad(){ echo "FAIL $*"; fail=1; }
 command -v apparmor_parser >/dev/null || PATH=$PATH:/usr/sbin
-if ! command -v apparmor_parser >/dev/null; then echo "SKIP apparmor_parser missing"; exit 0; fi
+if ! command -v apparmor_parser >/dev/null; then echo "SKIP apparmor_parser missing"; exit 77; fi
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 run() { # run CASE...: the Prestium profile, the unrelated one and the given fixtures; prints the output
   rm -rf "$T/aa"; mkdir -p "$T/aa"; cp "$F/usr.bin.prestium-demo" "$F/other-app" "$T/aa/"

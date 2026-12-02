@@ -110,6 +110,12 @@ and rebuild.
 
 An interrupted build can be continued with `sudo ./build.sh --resume`; `sudo ./build.sh --clean`
 starts over (`lb clean --purge`). Expect 1-2 hours on a normal amd64 machine (much longer emulated).
+2.1.2: the tree remembers the commit its build stages came from (`.build/prestium-source`); run again
+from another commit, `build.sh` stops and asks for `--clean`, since live-build would reuse the old chroot
+(or its finished image) under the new commit's name. `PRESTIUM_ALLOW_MIXED_SOURCE=1` goes on anyway, and
+the manifest then names both commits. Only the image this tree's binary stage made is named and checksummed
+(recorded in `.build/prestium-image`); an older ISO lying in the directory is never picked up. A tree
+built before 2.1.2 has no record and needs `--clean` once.
 
 Repeatable builds: `sudo PRESTIUM_SNAPSHOT=20261110T000000Z ./build.sh` takes Debian (main and
 security) from snapshot.debian.org at that time, and `build.sh` sets `SOURCE_DATE_EPOCH` to the source
@@ -121,9 +127,13 @@ bit-for-bit reproducible; compare two builds with their `.manifest` files.
 `tests/ci.sh` runs every check by hand (on Debian 13, with the same packages installed):
 shellcheck (errors) on every shell script, every AppArmor profile compiled with `apparmor_parser`,
 a scan for committed private keys and tokens, `systemd-analyze security` scores for the hardened
-services, and the test suite. Four tests need a real Wayland session, bwrap and sudo
+services, and the test suite. Five tests need a real Wayland session, bwrap and sudo
 (`test_wayland_broker.sh`, `test_wayland_session.sh`, `test_browser_sandbox.sh`,
-`test_onion_grater_identity.py`); run those on a build machine or the live system.
+`test_onion_grater_identity.py`, `test_onion_grater_peer_uid.py`); run those on a build machine or the live system.
+2.1.2: skips are reported apart from passes: a test that skips itself (exit 77, or only `SKIP` lines) shows
+as `SKIP`, one that skipped some checks as `OK ... (N checks skipped)`, and the last line counts each kind.
+`REQUIRE_NO_SKIP=1 tests/ci.sh` fails on any skip (for a full build machine);
+`PRESTIUM_MUST_RUN="test_a.sh test_b.py" tests/ci.sh` requires just those to run with nothing skipped.
 
 ## Layout
 
@@ -200,7 +210,11 @@ image manifest record the version and SHA-256 shipped. Pin one release with
 signature is checked then too. If Feather ever changes its signing key, replace `thirdparty/keys/feather.asc`
 and `FEATHER_KEY`. Neither does uBlock Origin: each build takes the
 newest Mozilla-signed release from addons.mozilla.org (the build needs to reach addons.mozilla.org
-and its download CDN; if AMO is down or anything fails verification, the build stops). If Mozilla
+and its download CDN; if AMO is down or anything fails verification, the build stops). 2.1.2: it is
+held to `UBLOCK_MIN_VERSION` like the other two, and one release can be pinned with
+`PRESTIUM_UBLOCK_VERSION=<v> PRESTIUM_UBLOCK_SHA256=<sha>` (AMO's own file for that version is fetched;
+Mozilla's signature is checked then too). The manifest's `third_party_resolved:` lines record, for Tor
+Browser, Feather, uBlock Origin and i2pd, the version, SHA-256 and whether it was pinned or the newest. If Mozilla
 ever changes its add-on root, replace `thirdparty/keys/mozilla-amo-root.pem` with Firefox's
 `security/manager/ssl/addons-public.pem` and update `ROOT_FPR` in `scripts/amo-latest.py`. Tor and LibreWolf come from their signed apt
 repositories, also at the newest version. For everything else (i2pd too, which has no signature: `--repin`
@@ -263,12 +277,15 @@ of the Tor Project's update service or of GitHub's API can choose any validly si
 the floor (a controlled rollback), and two builds of one commit can ship different versions. Before each
 Prestium release:
 
-1. Raise `TB_MIN_VERSION` and `FEATHER_MIN_VERSION` in `thirdparty/versions.sh` to the versions current
-   on the publishers' own pages that day (never lower them). For a release build, pin both with
-   `PRESTIUM_TB_VERSION`/`PRESTIUM_TB_SHA256` and `PRESTIUM_FEATHER_VERSION`/`PRESTIUM_FEATHER_SHA256`,
-   after checking the versions against a second source (torproject.org's download page, the Feather
-   site), so the release is reproducible from its commit.
-2. Check that the build log's `OK TB`/`OK FEATHER` lines and the image manifest name the versions you expect.
+1. Raise `TB_MIN_VERSION`, `FEATHER_MIN_VERSION` and `UBLOCK_MIN_VERSION` in `thirdparty/versions.sh` to
+   the versions current on the publishers' own pages that day (never lower them). For a release build, pin
+   all three with `PRESTIUM_TB_VERSION`/`PRESTIUM_TB_SHA256`, `PRESTIUM_FEATHER_VERSION`/`PRESTIUM_FEATHER_SHA256`
+   and `PRESTIUM_UBLOCK_VERSION`/`PRESTIUM_UBLOCK_SHA256`, after checking the versions against a second
+   source (torproject.org's download page, the Feather site, uBlock Origin's GitHub releases), so the
+   release is reproducible from its commit, and build with `PRESTIUM_REQUIRE_PINS=1`, which stops the
+   build if any of them is still "latest".
+2. Check that the build log's `OK TB`/`OK FEATHER`/`OK UBLOCK` lines and the manifest's
+   `third_party_resolved:` lines name the versions you expect (and "pinned").
 3. i2pd has no signature, only the SHA-256 in `versions.sh`. When re-pinning it: compare the SHA-256
    that `--repin` prints with the asset digest on PurpleI2P's GitHub release page and, if you can, with a
    second download (another network or mirror); inspect its maintainer scripts, which run as root in the

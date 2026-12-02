@@ -6,7 +6,9 @@
 #    the host's 127.0.0.1) and no abstract Unix sockets of the host (e.g. Xwayland's). Its only ways
 #    out are the Unix sockets the caller binds in (Tor's SOCKS socket, a proxy relay).
 #  - its own mount namespace: read-only /usr, /etc and the browser install, private /tmp and
-#    /dev/shm, and of $HOME only the directories the caller binds in. No D-Bus at all.
+#    /dev/shm, and of $HOME only the directories the caller binds in. No D-Bus at all. Network, Tor/I2P,
+#    firewall and admin settings in /etc, and firmware, DMI and network-interface entries in /sys, are
+#    hidden (2.1.2).
 #  - Wayland only, through the restricted socket (/run/prestium-wl/<uid>/apps, a security context
 #    made by prestium-wl-broker): no screen capture, no input injection, no clipboard snooping, no
 #    access to other windows. The compositor's full socket is root-owned. No X11 socket.
@@ -35,7 +37,9 @@ sbx_init() {
   SBX_WL="$SBX_WL_BASE/$SBX_U/apps"
   [ -S "$SBX_WL" ] || sbx_fail "$SBX_TITLE" "The restricted Wayland socket is missing. The browser was not started."
   local inner="/run/user/$SBX_U"
-  B=(--unshare-all --new-session --die-with-parent --hostname localhost
+  # 2.1.2 (review 2, L9): --cap-drop ALL says what bwrap already does for an unprivileged sandbox (no
+  # capabilities, empty bounding set), so a later --cap-add can't slip in unnoticed
+  B=(--unshare-all --new-session --die-with-parent --hostname localhost --cap-drop ALL
      --ro-bind /usr /usr --ro-bind /etc /etc)
   local d
   for d in bin lib lib64 sbin; do
@@ -54,6 +58,15 @@ sbx_init() {
       --setenv MOZ_DISABLE_WAYLAND_PROXY 1
       --unsetenv DISPLAY)
   [ -n "${LC_ALL:-}" ] && B+=(--setenv LC_ALL "$LC_ALL")
+  # 2.1.2 (review 2, L9): /etc and /sys stay read-only binds (fonts, GTK, Mesa and udev paths are many and
+  # only testable in a live session), but what a browser never reads is hidden under empty tmpfs: the
+  # network, Tor/I2P (bridge lines), firewall, sudo, polkit, AppArmor and udisks settings, and the
+  # firmware tables, DMI hardware names and network interfaces (MAC addresses) in /sys. The browsers'
+  # AppArmor profiles stay the main limit on what they may read.
+  for d in /etc/tor /etc/NetworkManager /etc/i2pd /etc/wpa_supplicant /etc/ssh /etc/ferm /etc/sudoers.d \
+           /etc/polkit-1 /etc/apparmor.d /etc/udisks2 /sys/firmware /sys/class/net /sys/class/dmi /sys/devices/virtual/dmi; do
+    [ -d "$d" ] && B+=(--tmpfs "$d")
+  done
   return 0
 }
 

@@ -6,6 +6,9 @@
 #   2.1: Tor Browser is the newest signed release unless pinned (thirdparty/versions.sh, scripts/tb-latest.sh)
 #   2.1: Feather too: the newest signed GitHub release unless pinned (scripts/feather-latest.sh)
 #   2.1: uBlock Origin is the newest Mozilla-signed release on addons.mozilla.org (scripts/amo-latest.py)
+#   2.1.2 (review 2, M4): uBlock Origin can be pinned too (UBLOCK_VERSION + UBLOCK_SHA256) and has a floor
+#   (UBLOCK_MIN_VERSION); PRESTIUM_REQUIRE_PINS=1 refuses any "latest" (release builds). What was used,
+#   pinned or newest, is written to the staged resolved.txt, which build.sh copies into the manifest.
 #   2.1: Prestium Translate: bergamot-translator's source (pinned commit, submodules, one pinned tar) and
 #   Mozilla's en->ru/ru->en models (signed Remote Settings records + pins; scripts/translate-models.py)
 #   It also stages a signature-checked I2P reseed file into config/includes.chroot/var/lib/i2pd/: the
@@ -19,6 +22,12 @@ set -euo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 . "$TOP/thirdparty/versions.sh"
 REPIN=0; [ "${1:-}" = "--repin" ] && REPIN=1
+# 2.1.2 (review 2, M4): a release build names every version (BUILDING.md, release checklist)
+if [ "${PRESTIUM_REQUIRE_PINS:-0}" = 1 ]; then
+  for v in TB_VERSION FEATHER_VERSION UBLOCK_VERSION; do
+    [ "${!v}" != latest ] || { echo "ERROR: PRESTIUM_REQUIRE_PINS=1 but $v is \"latest\" (pin it in thirdparty/versions.sh or PRESTIUM_${v%_VERSION}_VERSION/_SHA256)"; exit 1; }
+  done
+fi
 C=${PRESTIUM_CACHE:-$TOP/cache/thirdparty}; mkdir -p "$C"
 # 2.0 r7: the cache can be shared between trees; only one fetch may write it at a time
 exec 8>"$C/.fetch.lock"
@@ -151,10 +160,22 @@ pin I2PD "$I2W/$I2PDF" "$I2PD_SHA256"
 # stops the build (no older copy is used). Hook 0200 checks it again and that both browsers meet its
 # strict_min_version, then installs it for Tor Browser and LibreWolf.
 UBW=$GNUPGHOME/ublock; mkdir -m 700 "$UBW"
-UBJ=$(python3 -I "$TOP/scripts/amo-latest.py" fetch "$UBW/ublock-origin.xpi") || { echo "ERROR: uBlock Origin download or verification failed"; exit 1; }
+# 2.1.2 (review 2, M4): UBLOCK_VERSION pins one release (its SHA-256 must then be pinned too, and match);
+# both ways it may not be older than UBLOCK_MIN_VERSION. The same verification runs either way.
+if [ "$UBLOCK_VERSION" = latest ]; then
+  UB_ARGS=(--min "$UBLOCK_MIN_VERSION")
+else
+  UB_ARGS=(--version "$UBLOCK_VERSION" --min "$UBLOCK_MIN_VERSION")
+fi
+UBJ=$(python3 -I "$TOP/scripts/amo-latest.py" fetch "$UBW/ublock-origin.xpi" "${UB_ARGS[@]}") || { echo "ERROR: uBlock Origin download or verification failed"; exit 1; }
 UB_VERSION=$(printf '%s' "$UBJ" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["version"])')
 UB_SHA256=$(printf '%s' "$UBJ" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["sha256"])')
-echo "OK UBLOCK $UB_SHA256 (uBlock Origin $UB_VERSION from addons.mozilla.org, Mozilla signature verified, not pinned)"
+if [ "$UBLOCK_VERSION" = latest ]; then
+  echo "OK UBLOCK $UB_SHA256 (uBlock Origin $UB_VERSION from addons.mozilla.org, Mozilla signature verified, not pinned)"
+else
+  [ "$UB_VERSION" = "$UBLOCK_VERSION" ] || { echo "ERROR: uBlock Origin $UB_VERSION fetched, $UBLOCK_VERSION pinned"; exit 1; }
+  pin UBLOCK "$UBW/ublock-origin.xpi" "$UBLOCK_SHA256"
+fi
 
 # irc-framework (a git dependency of The Lounge, commit-pinned, no integrity in the lockfile). 2.1: npm
 # never sees the git URL: packing a git dependency runs its "prepare" script (babel + webpack, caret-ranged
@@ -323,6 +344,12 @@ cp "$TBW/$TBF" "$S/tor-browser.tar.xz"; echo "$TB_VERSION" > "$S/tor-browser.ver
 cp "$FEW/$FEF" "$S/feather.zip"; echo "$FEATHER_VERSION" > "$S/feather.version"
 cp "$I2W/$I2PDF" "$S/i2pd.deb"; echo "$I2PD_DEB_VERSION $I2PD_SHA256" > "$S/i2pd.version"
 cp "$UBW/ublock-origin.xpi" "$S/ublock-origin.xpi"; echo "$UB_VERSION $UB_SHA256" > "$S/ublock-origin.version"
+# 2.1.2 (review 2, M4): what was resolved, for the manifest (name version sha256 how)
+{ echo "tor-browser $TB_VERSION $TB_SHA256 $([ "$TB_LATEST" = 1 ] && echo "newest (signature, floor $TB_MIN_VERSION)" || echo pinned)"
+  echo "feather $FEATHER_VERSION $FEATHER_SHA256 $([ "$FEATHER_LATEST" = 1 ] && echo "newest (signature, floor $FEATHER_MIN_VERSION)" || echo pinned)"
+  echo "ublock-origin $UB_VERSION $UB_SHA256 $([ "$UBLOCK_VERSION" = latest ] && echo "newest (Mozilla signature, floor $UBLOCK_MIN_VERSION)" || echo pinned)"
+  echo "i2pd $I2PD_DEB_VERSION $I2PD_SHA256 pinned (SHA-256 only: PurpleI2P publishes no signature)"
+} > "$S/resolved.txt"
 cp "$TOP/scripts/amo-latest.py" "$TOP/thirdparty/keys/mozilla-amo-root.pem" "$S/"
 # Prestium Translate: the source tar, the engine's own source (in this repository), the models, and the
 # SHA-256 list hook 0210 checks (written from the pins above, not from the files)

@@ -6,9 +6,9 @@ case "$1" in prereqs) prereqs; exit 0 ;; esac
 . /usr/share/initramfs-tools/hook-functions
 cp /usr/share/prestium/initramfs-shutdown "${DESTDIR}/shutdown"
 chmod 0755 "${DESTDIR}/shutdown"
-# busybox provides sh, rm, umount, grep, cut, sort, sync, poweroff, reboot, halt
+# busybox provides sh, rm, umount, grep, cut, sort, sync, poweroff, reboot, halt (2.1.2: and ls, for the wipe check)
 copy_exec /bin/busybox /bin
-for a in rm umount grep cut sort sync poweroff reboot halt mkdir mount; do
+for a in rm umount grep cut sort sync poweroff reboot halt mkdir mount ls; do
   [ -e "${DESTDIR}/bin/$a" ] || ln -sf busybox "${DESTDIR}/bin/$a"
 done
 exit 0

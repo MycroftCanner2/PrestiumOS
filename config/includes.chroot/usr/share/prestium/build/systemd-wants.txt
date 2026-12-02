@@ -20,7 +20,6 @@
 /etc/systemd/system/multi-user.target.wants/thelounge-tor.service /etc/systemd/system/thelounge-tor.service
 /etc/systemd/system/multi-user.target.wants/tor.service /usr/lib/systemd/system/tor.service
 /etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service /usr/lib/systemd/system/NetworkManager-wait-online.service
-/etc/systemd/system/network-online.target.wants/ifupdown-wait-online.service /usr/lib/systemd/system/ifupdown-wait-online.service
 /etc/systemd/system/network-online.target.wants/networking.service /usr/lib/systemd/system/networking.service
 /etc/systemd/system/sockets.target.wants/pcscd.socket /usr/lib/systemd/system/pcscd.socket
 /etc/systemd/system/sysinit.target.wants/apparmor.service /usr/lib/systemd/system/apparmor.service

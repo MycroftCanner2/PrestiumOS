@@ -2,7 +2,13 @@
 # Prestium 2.0: install the "parity" packages (what earlier releases had as dependencies/recommends)
 # listed in /usr/share/prestium/build/optional-packages.txt (quick_qubes: no extra firmware). Names that the archive
 # no longer has are skipped and logged instead of failing the build.
+# 2.1.2 (review 2, L8): except the security-relevant names below (session tracking polkit relies on,
+# the initramfs tools the shutdown memory wipe is built with, apt's signature verifier, the libraries of
+# AppArmor, seccomp, cryptsetup, NSS, libgcrypt, libsodium, polkit's agent, the password manager): a
+# missing or uninstallable one stops the build. Every other skip or failure is printed as a W: line and
+# listed in optional-skipped.txt / optional-failed.txt.
 set -e
+REQUIRED="libpam-systemd login.defs sqv initramfs-tools-bin libapparmor1 libseccomp2 libcryptsetup12 libnss3 libgcrypt20 libsodium23 libpolkit-agent-1-0 keepassxc-full"
 L=/usr/share/prestium/build/optional-packages.txt
 [ -f "$L" ] || exit 0
 export DEBIAN_FRONTEND=noninteractive
@@ -14,10 +20,20 @@ for p in $want; do
 	if grep -qxF "$p" "$avail"; then have="$have $p"; else skip="$skip $p"; fi
 done
 rm -f "$avail"
-echo "P: optional packages: $(echo $have | wc -w) available, skipped:$skip"
+echo "P: optional packages: $(echo $have | wc -w) available, $(echo $skip | wc -w) not in the archive"
+for p in $skip; do echo "W: optional package not in the archive, skipped: $p"; done
+for p in $REQUIRED; do
+	case " $skip " in *" $p "*) echo "E: security-relevant package $p is not in the archive (hook 0010 REQUIRED)"; exit 1;; esac
+	grep -qxF "$p" "$L" || { echo "E: $p is in hook 0010's REQUIRED list but not in $L"; exit 1; }
+done
+failed=""
 # shellcheck disable=SC2086
 apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold $have || {
-	echo "P: bulk install failed, installing one by one"
-	for p in $have; do apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold "$p" || echo "P: optional package failed: $p"; done
+	echo "W: bulk install failed, installing one by one"
+	for p in $have; do apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold "$p" || { echo "W: optional package failed to install: $p"; failed="$failed $p"; }; done
 }
+for p in $REQUIRED; do
+	[ "$(dpkg-query -W -f '${Status}' "$p" 2>/dev/null)" = "install ok installed" ] || { echo "E: security-relevant package $p is not installed (hook 0010 REQUIRED)"; exit 1; }
+done
 echo "$skip" | tr ' ' '\n' | grep -v '^$' > /usr/share/prestium/build/optional-skipped.txt || true
+echo "$failed" | tr ' ' '\n' | grep -v '^$' > /usr/share/prestium/build/optional-failed.txt || true

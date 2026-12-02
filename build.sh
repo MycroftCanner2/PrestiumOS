@@ -30,7 +30,31 @@ if [ "$(dpkg --print-architecture)" != amd64 ]; then
 	[ -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ] || { echo "non-amd64 host: register qemu-x86_64 in binfmt_misc (qemu-user-static)"; exit 1; }
 fi
 
-if [ "$MODE" = --clean ]; then lb clean --purge; fi
+if [ "$MODE" = --clean ]; then lb clean --purge; rm -f .build/prestium-source .build/prestium-image; fi
+
+# 2.1.2 (review 2, M2): provenance. live-build skips every stage whose stage file exists, so a tree
+# built from another commit would carry that commit's chroot (hooks, packages) or even its finished
+# image into this run's ISO, under this commit's name in the manifest. The commit the tree's stages
+# were made from is kept in .build/prestium-source; a different commit needs --clean
+# (PRESTIUM_ALLOW_MIXED_SOURCE=1 goes on anyway and the manifest names both commits).
+SRC_NOW=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+SRC_TREE=$SRC_NOW
+if [ -e .build/bootstrap ] || [ -d chroot ]; then
+	SRC_TREE=$(cat .build/prestium-source 2>/dev/null || echo unrecorded)
+	if [ "$SRC_TREE" != "$SRC_NOW" ]; then
+		if [ "${PRESTIUM_ALLOW_MIXED_SOURCE:-0}" = 1 ]; then
+			echo "W: this tree's build stages come from $SRC_TREE, the source is now $SRC_NOW (PRESTIUM_ALLOW_MIXED_SOURCE=1; the manifest records both)"
+		else
+			echo "this tree's build stages come from source $SRC_TREE, the source is now $SRC_NOW:"
+			echo "live-build would reuse them. Run sudo ./build.sh --clean (or PRESTIUM_ALLOW_MIXED_SOURCE=1, recorded in the manifest)."
+			exit 1
+		fi
+	fi
+else
+	mkdir -p .build; echo "$SRC_NOW" > .build/prestium-source
+fi
+# only an image made by this run (or this tree's own finished image, below) is named and checksummed
+STAMP=$(mktemp "$TOP/.prestium-build-start.XXXXXX"); trap 'rm -f "$STAMP"' EXIT
 
 # 2.1: the GRUB superuser's password hash for the locked boot menu (hook 9020): PRESTIUM_GRUB_PASSWORD_HASH,
 # or the gitignored file grub-password.pbkdf2 (PRESTIUM_GRUB_PASSWORD_FILE), made with scripts/grub-pbkdf2.py.
@@ -70,15 +94,26 @@ export SOURCE_DATE_EPOCH
 lb config >/dev/null
 if [ "$MODE" = --resume ]; then
 	rm -f .lock
+	# an earlier --resume stopped between its two renames below: the real chroot is chroot.real
+	if [ -d chroot.real ] && [ ! -e chroot ]; then mv chroot.real chroot; fi
 	# The installer and binary stages swap the real chroot into chroot/chroot (outer = bootstrap copy,
 	# marked chroot_for_installer.cache or chroot.cache). live-build re-runs installer_chroot on every
 	# "lb build" (it removes that stage file itself), and on a swapped tree that deletes the real chroot.
 	# So undo an interrupted swap first and let binary_chroot redo it.
 	if [ -d chroot/chroot ] && { [ -e chroot/chroot_for_installer.cache ] || [ -e chroot/chroot.cache ]; }; then
-		for m in chroot/chroot/dev/pts chroot/chroot/proc chroot/chroot/sys chroot/dev/pts chroot/proc chroot/sys; do
+		for m in chroot/chroot/dev/pts chroot/chroot/proc chroot/chroot/sys chroot/chroot/dev chroot/dev/pts chroot/proc chroot/sys chroot/dev; do
 			mountpoint -q "$m" && { umount -R "$m" || umount -R -l "$m"; } || true
 		done
-		mv chroot/chroot chroot.real && rm -rf chroot && mv chroot.real chroot
+		# 2.1.2 (review 2, M2): step by step, each one checked (in an && list set -e stops nothing but
+		# the last command). rm -rf must not reach into a mount still below chroot/ (a bind of /dev).
+		if findmnt -rn -o TARGET | grep -q "^$(pwd -P)/chroot\(/\|\$\)"; then
+			echo "something is still mounted below $(pwd -P)/chroot; unmount it, then --resume again"; exit 1
+		fi
+		[ ! -e chroot.real ] || { echo "chroot.real is in the way (an earlier interrupted swap?): check it, then --resume again"; exit 1; }
+		mv chroot/chroot chroot.real
+		rm -rf --one-file-system chroot
+		[ ! -e chroot ] || { echo "could not remove the outer chroot (the real one is in chroot.real)"; exit 1; }
+		mv chroot.real chroot
 		rm -f .build/installer_chroot .build/binary_chroot .build/binary_rootfs
 		# the configuration stage files then describe the discarded outer chroot, not the real one
 		for s in apt archives debianchroot dpkg hostname hosts resolv sysv-rc tmpfs; do rm -f ".build/chroot_$s"; done
@@ -106,6 +141,9 @@ fi
 # "lb binary" configuring its tool chroot, which may be a full copy of the image chroot) it overwrites them
 # instead of adding a second entry. Final copies left from an earlier run are removed first, and the older
 # names (r14 and earlier) too; they are installed again once the chroot stage is complete.
+# 2.1.2 (review 2, M2): an image left under live-build's output names without a finished binary stage
+# is not this tree's: remove it so it can't be taken for this run's
+if [ ! -e .build/binary_iso ]; then rm -f Prestium-2.1.2-quick_qubes-amd64.hybrid.iso live-image-amd64.hybrid.iso; fi
 run_lb(){ lb "$@" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || { echo "lb $* failed, see $LOG"; exit 1; }; }
 APTF=config/includes.chroot/usr/share/prestium/build/apt
 SLD=chroot/etc/apt/sources.list.d
@@ -162,10 +200,24 @@ run_lb binary
 run_lb source   # no-op unless sources are enabled (same stages as "lb build")
 
 # 4. name + checksum
-ISO=$(ls -t Prestium-2.1.2-quick_qubes-amd64.hybrid.iso live-image-amd64.hybrid.iso Prestium-2.1.2-quick_qubes*.iso 2>/dev/null | head -1 || true)
-[ -n "$ISO" ] || { echo "no ISO produced"; exit 1; }
-[ "$ISO" = "$OUT" ] || mv -f "$ISO" "$OUT"
-sha256sum "$OUT" > "$OUT.sha256"
+# 2.1.2 (review 2, M2): only the image this tree's binary stage made. live-build sets the ISO's date
+# to SOURCE_DATE_EPOCH, so its stage file .build/binary_iso (written right after the image) tells
+# whether that happened in this run. The old "ls -t" glob also matched $OUT itself and older images.
+ISO=
+for f in Prestium-2.1.2-quick_qubes-amd64.hybrid.iso live-image-amd64.hybrid.iso; do [ -f "$f" ] && { ISO=$f; break; }; done
+if [ -n "$ISO" ] && [ -e .build/binary_iso ]; then
+	# made in this run, or by an earlier run of this same tree (source checked above) that stopped before this step
+	mv -f "$ISO" "$OUT"
+	sha256sum "$OUT" > "$OUT.sha256"
+	{ echo "$SRC_TREE"; cut -c1-64 "$OUT.sha256"; } > .build/prestium-image
+elif [ -e .build/binary_iso ] && [ ! .build/binary_iso -nt "$STAMP" ] && [ -f "$OUT" ] && [ -f .build/prestium-image ] && \
+     [ "$(sed -n 1p .build/prestium-image)" = "$SRC_TREE" ] && \
+     [ "$(sed -n 2p .build/prestium-image)" = "$(sha256sum "$OUT" | cut -c1-64)" ]; then
+	echo "live-build's binary stage was already done in this tree: $OUT is the image it made (source $SRC_TREE)"
+	sha256sum "$OUT" > "$OUT.sha256"
+else
+	echo "no ISO produced by this run (a finished tree with no record of its image? run sudo ./build.sh --clean)"; exit 1
+fi
 cat "$OUT.sha256"
 
 # 5. 2.1 (security audit): release files. SHA256SUMS (the ISO and its manifest) is what a release is
@@ -187,7 +239,8 @@ for f in live-image-amd64.packages chroot.packages.live; do [ -s "$f" ] && { cp 
 	echo "image_sha256: $(cut -c1-64 "$OUT.sha256")"
 	echo "image_bytes: $(stat -c %s "$OUT")"
 	echo "build_date_utc: $(date -u -d "@$(cat chroot/usr/share/prestium/build-date 2>/dev/null || date -u +%s)" '+%Y-%m-%dT%H:%M:%SZ')"
-	echo "source_commit: $(git rev-parse HEAD 2>/dev/null || echo unknown)$(git diff --quiet HEAD 2>/dev/null || echo ' (with local changes)')"
+	echo "source_commit: $SRC_NOW$(git diff --quiet HEAD 2>/dev/null || echo ' (with local changes)')"
+	[ "$SRC_TREE" = "$SRC_NOW" ] || echo "source_commit_of_build_stages: $SRC_TREE (PRESTIUM_ALLOW_MIXED_SOURCE=1: parts of the image come from this commit)"
 	echo "boot_menu_lock: $(cat prestium-bootlock.tmp 2>/dev/null || echo unknown) (GRUB superuser; isolinux without options)"
 	echo "dm_verity_root_hash: $(cat "$ROOTHASH") (live/filesystem.squashfs, sha256, 4096-byte blocks)"
 	echo "debian: trixie, $(grep -c . "$PKGS" 2>/dev/null || echo 0) packages (see $PKGS)"
@@ -197,6 +250,9 @@ for f in live-image-amd64.packages chroot.packages.live; do [ -s "$f" ] && { cp 
 	echo "thelounge: $THELOUNGE_VERSION"
 	echo "translate: bergamot-translator $BERGAMOT_COMMIT, models en-ru $TR_ENRU_VERSION ru-en $TR_RUEN_VERSION (Mozilla, signed Remote Settings records; pinned in thirdparty/versions.sh)"
 	echo "feather: $(cat "$TP/feather.version" 2>/dev/null || echo unknown) sha256 $(sha256sum "$TP/feather.zip" 2>/dev/null | cut -c1-64)"
+	# 2.1.2 (review 2, M4): uBlock Origin too, and how each was chosen (pinned, or newest above its floor)
+	echo "ublock_origin: $(cat "$TP/ublock-origin.version" 2>/dev/null || echo unknown)"
+	sed 's/^/third_party_resolved: /' "$TP/resolved.txt" 2>/dev/null || echo "third_party_resolved: unknown"
 	echo "apt (installed at build time, signed repositories): tor $(chroot chroot dpkg-query -W -f '${Version}' tor 2>/dev/null), i2pd $(chroot chroot dpkg-query -W -f '${Version}' i2pd 2>/dev/null), librewolf $(chroot chroot dpkg-query -W -f '${Version}' librewolf 2>/dev/null)"
 } > "$MAN"
 sha256sum "$OUT" "$MAN" "$ROOTHASH" $( [ -s "$PKGS" ] && echo "$PKGS" ) > SHA256SUMS

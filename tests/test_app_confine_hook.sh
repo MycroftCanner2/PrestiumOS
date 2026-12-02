@@ -6,7 +6,7 @@ set -u; R=$(cd "$(dirname "$0")/.." && pwd); fail=0
 ok(){ echo "OK   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 HK=$R/config/hooks/live/0625-prestium-app-confine.hook.chroot
 AC=$R/config/includes.chroot/usr/local/lib/prestium/app-confine
-[ -x /usr/bin/xdg-dbus-proxy ] || { echo "SKIP xdg-dbus-proxy missing (the hook requires it)"; exit 0; }
+[ -x /usr/bin/xdg-dbus-proxy ] || { echo "SKIP xdg-dbus-proxy missing (the hook requires it)"; exit 77; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; F=$T/root
 mkdir -p "$F/usr/bin" "$F/usr/local/bin" "$F/usr/local/lib/prestium" "$F/usr/share/applications" "$F/usr/local/share/applications" \
   "$F/etc/xdg/autostart" "$F/usr/share/dbus-1/services" "$F/usr/lib/systemd/user"
