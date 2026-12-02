@@ -41,10 +41,15 @@ printf 'ii  tor\nii  linux-image-amd64\n'; [ -n "$EXTRA" ] && printf '%s\n' "$EX
 S
 chmod +x "$T/bin/dpkg-query"
 PATH="$T/bin:$PATH" EXTRA= sh "$G" >/dev/null 2>&1 && ok "hook 9980: passes without firmware" || bad "hook 9980 failed without firmware"
-for p in firmware-iwlwifi intel-microcode amd64-microcode iucode-tool; do
+# 2.1.2 (review 2, Q14): also names that only contain "firmware" (bluez-firmware, zd1211-firmware, ...)
+for p in firmware-iwlwifi intel-microcode amd64-microcode iucode-tool bluez-firmware zd1211-firmware atmel-firmware dahdi-firmware-nonfree; do
   PATH="$T/bin:$PATH" EXTRA="ii  $p" sh "$G" >/dev/null 2>&1 && bad "hook 9980 let $p through" || ok "hook 9980 stops the build on $p"
 done
 PATH="$T/bin:$PATH" EXTRA="rc  firmware-iwlwifi" sh "$G" >/dev/null 2>&1 && ok "hook 9980: removed (rc) package ignored" || bad "hook 9980: rc package"
+PATH="$T/bin:$PATH" EXTRA="ii  fwupd" sh "$G" >/dev/null 2>&1 && ok "hook 9980: a name without firmware/microcode passes" || bad "hook 9980 refused fwupd"
+sed 's/^ALLOW=""$/ALLOW="bluez-firmware"/' "$G" > "$T/9980-allow"
+PATH="$T/bin:$PATH" EXTRA="ii  bluez-firmware" sh "$T/9980-allow" >/dev/null 2>&1 && ok "hook 9980: a name in ALLOW passes" || bad "hook 9980: ALLOW not honoured"
+PATH="$T/bin:$PATH" EXTRA="ii  zd1211-firmware" sh "$T/9980-allow" >/dev/null 2>&1 && bad "hook 9980: ALLOW let another name through" || ok "hook 9980: ALLOW is exact"
 
 ## bare-metal hardware support
 for p in wpasupplicant wireless-tools modemmanager ppp usb-modeswitch usb-modeswitch-data usbmuxd xserver-xorg-input-wacom \
@@ -91,4 +96,9 @@ grep -q 'grep -qw hypervisor /proc/cpuinfo 2>/dev/null && cd_at=1' "$M" && grep 
   && ok "live-boot: optical drivers after 1 s in a VM (8 s on hardware)" || bad "live-boot VM optical probe"
 sh -n "$M" && ok "sh -n 9990-main.sh" || bad "9990-main.sh syntax"
 
+
+## 2.1.2 (review 2, Q15): the Qubes MAC exemption's limit is documented where it is made
+grep -q 'The exception rests on the address alone' "$R/README.md" && ok "README: the Qubes MAC exemption trusts the address alone (documented)" || bad "README: Qubes MAC exemption limit undocumented"
+grep -q 'review 2, Q15' "$R/config/includes.chroot/usr/local/lib/prestium-spoof-mac" && grep -q 'review 2, Q15' "$R/config/includes.chroot/usr/local/sbin/prestium-mac-guard" \
+  && ok "spoof-mac and mac-guard say why there is no second check" || bad "Q15 comment missing"
 [ $fail = 0 ] && echo "quick_qubes: OK"; exit $fail

@@ -29,6 +29,9 @@ fi
 # Security review F-09: only for an address in Qubes OS's range (00:16:3e:5e:6c:<qid>). On another Xen host
 # (XCP-ng, bridged networking) the host-assigned address would reach the LAN and link sessions, so it is
 # spoofed like any card (if that host then drops the frames, boot "MAC address spoofing off").
+# 2.1.2 (review 2, Q15): the address is the only test. A Qubes OS HVM without Qubes' tools looks like any
+# Xen guest (/sys/hypervisor, DMI "Xen"/"HVM domU", xenbus nodes), so there is no safe second check;
+# a non-Qubes Xen host that assigns a 00:16:3e:5e:6c:xx address keeps it (README, quick_qubes).
 if [ "$(basename "$(readlink -f "$SYS/$dev/device/subsystem" 2>/dev/null)")" = xen ]; then
   case "$(tr 'A-F' 'a-f' < "$SYS/$dev/address" 2>/dev/null)" in
     00:16:3e:5e:6c:[0-9a-f][0-9a-f])

@@ -330,7 +330,12 @@ Changed:
   `qvm-prefs mac`), the MAC spoofing script and the MAC guard keep the host's address. A Xen card with
   another address (XCP-ng or another Xen host, where a bridged network shows the address on your LAN) is
   spoofed like any card (security review F-09); if that host then drops the traffic, or a qube has a
-  custom `mac`, boot *MAC address spoofing off*. Emulated cards
+  custom `mac`, boot *MAC address spoofing off*. *(2.1.2)* The exception rests on the address alone:
+  from inside an HVM, Prestium can't tell Qubes OS from another Xen host without Qubes' own tools (the
+  hypervisor, DMI strings and xenbus look the same), so a non-Qubes Xen host whose card has an address
+  in `00:16:3e:5e:6c:xx` (an admin's choice, or by chance: 1 in 65536 of Xen's random `00:16:3e`
+  addresses) also keeps its address, and that host's LAN may see it. On such a host, give the card
+  another address. Emulated cards
   (e1000, rtl8139, virtio-net, vmxnet3) in KVM, VirtualBox and VMware are still spoofed. With a bridged
   VM network, the VM's MAC address does reach your LAN.
 - **A faster boot from a virtual CD:** live-boot hides SATA/IDE disks and normally waits 8 seconds for

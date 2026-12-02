@@ -273,7 +273,8 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
     crafted image can't reach the btrfs, xfs, f2fs, hfsplus, squashfs or other large filesystem
     parsers. VeraCrypt volumes formatted FAT, exFAT, NTFS or ext still unlock and mount; a Btrfs- or
     XFS-formatted one, or such a USB drive, no longer mounts. NetworkManager's `settings.modify.*`
-    grants stay (nm-applet needs them to save a Wi-Fi network; prestium-mac-guard undoes MAC, IPv6 and
+    grants stay (nm-applet needs them to save a connection, such as a Qubes HVM's static address;
+    prestium-mac-guard undoes MAC, IPv6 and
     sharing changes) and are now explained in the rule.
   - "user" can no longer restart i2pd without a password: the polkit `manage-units` grant and the
     sudoers `systemctl restart i2pd` entry are gone (nothing used them; the I2P Connection Assistant
@@ -293,14 +294,14 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
     `/sys/devices/virtual/dmi`. `/etc` and `/sys` otherwise stay read-only binds, and the browsers'
     AppArmor profiles stay the main limit; no seccomp filter was added to the browsers' parent process
     (their content processes have Firefox's own, and a filter there can only be tried in a live session).
-  - ModemManager is no longer started at boot (NetworkManager still starts it over D-Bus for a
-    mobile-broadband modem), and ifupdown-wait-online is not enabled (ifupdown manages no interface).
+  - ifupdown-wait-online is not enabled at boot (ifupdown manages no interface; this variant has no
+    ModemManager to turn off).
   Tests: `tests/test_service_hardening.sh` (new lines), `tests/test_polkit_rules.sh` (the rules
   evaluated with node), `tests/test_wl_broker_lock.py`, `tests/test_initramfs_shutdown.sh`,
   `tests/test_browser_sandbox_mounts.sh` (the sandbox started with bwrap), `tests/test_boot_services.sh`.
   Not yet tried on a booted ISO: i2pd and The Lounge under the filter with a network, the torrents
   folder through the bind, mounting real drives of each type, the wipe message at a real shutdown,
-  the browsers with the hidden directories, ModemManager's D-Bus start.
+  the browsers with the hidden directories.
 
 ### New
 - **OMEMO device backup in Gajim OpenPGP Keys.** Gajim 2.1 keeps an account's OMEMO device ID,
@@ -399,6 +400,16 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   expected when dpkg fails.
 
 ### quick_qubes only
+- **No-firmware check matches every firmware package (second outside review).** Hook 9980 stopped
+  the build only for `firmware-*`, `*-microcode`, `iucode-tool` and `atmel-firmware`, so
+  `bluez-firmware`, `zd1211-firmware` or `dahdi-firmware-nonfree` would have passed. It now refuses
+  any installed package with "firmware" anywhere in its name, `*-microcode` and `iucode-tool`, except
+  an explicit `ALLOW` list (empty). Test: new lines in `tests/test_quick_qubes.sh`.
+- **The Qubes OS MAC exemption's limit is documented.** The host-assigned address of a Xen card is
+  kept only for `00:16:3e:5e:6c:xx`, and that address is the only test: from inside an HVM, without
+  Qubes' own tools, Qubes OS can't be told apart from another Xen host safely (hypervisor, DMI and
+  xenbus look the same), so no second check was added. A non-Qubes Xen host that assigns such an
+  address keeps it; the README says so and what to do. Test: `tests/test_quick_qubes.sh`.
 - **The MAC guard's IPv6 and shared-mode checks (F-21) cover Qubes OS's Xen cards too.** The F-09
   exemption keeps only such a card's host-assigned MAC address (no egress filter, no disconnect for
   using it); connection settings, IPv6 and shared mode included, are checked for every device.

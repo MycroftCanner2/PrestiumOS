@@ -1,8 +1,9 @@
 // Prestium: let the desktop user shut down, reboot and use networking without a password.
 // 2.1.2 (review 2, L13): restarting i2pd is no longer granted (nothing in the desktop used it; the I2P
 // Connection Assistant restarts it through prestium-i2p-mode after the broker's confirmation).
-// 2.1.2 (review 2, M5): settings.modify.own/.system stay: nm-applet needs them to save a Wi-Fi network
-// and its password (the live user cannot authenticate as admin, so without them no new Wi-Fi works).
+// 2.1.2 (review 2, M5): settings.modify.own/.system stay: nm-applet and nm-connection-editor need them to
+// save a connection, such as the static address a Qubes HVM needs (the live user cannot authenticate as
+// admin, so without them no connection could be set up).
 // What a program of "user" could do with them is undone by prestium-mac-guard (a MAC setting other than
 // preserve/random, IPv6, "shared" mode are reset and the device disconnected).
 // 2.0 r5 (audit): NetworkManager is an allow-list now (was every org.freedesktop.NetworkManager.*

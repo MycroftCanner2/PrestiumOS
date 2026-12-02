@@ -53,6 +53,8 @@ DEV_ACTIVATING = 40   # NM_DEVICE_STATE_PREPARE and above: about to send frames
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 # security review F-09: Qubes OS gives every qube 00:16:3e:5e:6c:<qid> (qvm-prefs mac); other Xen hosts don't
+# 2.1.2 (review 2, Q15): the address is the only test (no safe way to tell Qubes OS from another Xen host
+# from inside the HVM); see prestium-spoof-mac and the README
 QUBES_MAC_RE = re.compile(r"^00:16:3e:5e:6c:[0-9a-f]{2}$")
 
 def log(msg, crit=False):
