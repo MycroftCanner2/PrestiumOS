@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(INC, "usr", "local", "lib", "prestium-keys"))
 import gajim_keys as gk  # noqa: E402
 
 JID = "alice@example.org"
-PW = ["--pinentry-mode", "loopback", "--passphrase", "correct horse"]
+PP = "correct horse"
 HAVE_GPG = shutil.which("gpg") is not None
 
 
@@ -50,10 +50,8 @@ class Base(unittest.TestCase):
         gk.SETTINGS = os.path.join(gk.CONFIG, "settings.sqlite")
         gk.GNUPG = os.path.join(self.home_dir, ".gnupg")
         os.makedirs(os.path.join(self.home_dir, ".local/share"))
-        gk.TEST_GPG_ARGS[:] = []
 
     def tearDown(self):
-        gk.TEST_GPG_ARGS[:] = []
         for dp, dn, _ in os.walk(self.t):
             for d in dn:
                 p = os.path.join(dp, d)
@@ -235,9 +233,7 @@ class Kleopatra(Base):
         self.assertEqual(len(keys), 2)
         self.assertNotIn(cf, [k.fpr for k in keys])
         self.assertIn(fpr, [k.fpr for k in keys])
-        gk.TEST_GPG_ARGS[:] = PW      # the passphrase prompt, answered (adding the user ID signs with the key)
-        notes = gk.import_from_source(JID, fpr)
-        gk.TEST_GPG_ARGS[:] = []
+        notes = gk.import_from_source(JID, fpr, passphrase=PP)   # adding the user ID signs with the key
         self.assertTrue(any("Added the user ID" in n for n in notes), notes)
         self.assertEqual(self.status(), gk.READY)
         k = gk.list_keys(gk.homedir(JID))[0]
@@ -279,16 +275,25 @@ class Backup(Base):
     def test_unprotected_key_is_wrapped_and_restores(self):
         fpr = gk.generate(JID)
         dest = os.path.join(self.t, JID + gk.BACKUP_SUFFIX)
-        gk.TEST_GPG_ARGS[:] = PW
-        self.assertTrue(gk.backup(JID, fpr, dest))
+        self.assertTrue(gk.backup_wraps(JID, fpr))
+        with self.assertRaises(gk.KeyError_) as c:
+            gk.backup(JID, fpr, dest, passphrase="short")      # a new passphrase: at least 10 characters
+        self.assertIn("at least", str(c.exception))
+        self.assertFalse(os.path.exists(dest))
+        self.assertTrue(gk.backup(JID, fpr, dest, passphrase=PP))
         data = open(dest, "rb").read()
         self.assertIn(b"BEGIN PGP MESSAGE", data)
         self.assertNotIn(b"PRIVATE " + b"KEY BLOCK", data)
         self.assertEqual(oct(os.stat(dest).st_mode & 0o777), "0o600")
         with self.assertRaises(gk.KeyError_):
-            gk.backup(JID, fpr, dest)                       # never overwrites
-        new = gk.import_file("bob@example.org", dest)
-        gk.TEST_GPG_ARGS[:] = []
+            gk.backup(JID, fpr, dest, passphrase=PP)        # never overwrites
+        self.assertTrue(gk.file_encrypted(dest))
+        with self.assertRaises(gk.KeyError_):
+            gk.import_file("bob@example.org", dest)          # an encrypted backup needs its passphrase
+        with self.assertRaises(gk.KeyError_) as c:
+            gk.import_file("bob@example.org", dest, passphrase="wrong passphrase")
+        self.assertIn("Wrong passphrase", str(c.exception))
+        new = gk.import_file("bob@example.org", dest, passphrase=PP)
         self.assertEqual(new, [fpr])
         self.assertEqual([k.fpr for k in gk.list_keys(gk.homedir("bob@example.org"))], [fpr])
 
@@ -297,15 +302,135 @@ class Backup(Base):
         fpr = mkkey(h, "xmpp:" + JID, passphrase="correct horse")
         gk.set_ultimate(h, fpr)
         dest = os.path.join(self.t, "a" + gk.BACKUP_SUFFIX)
-        gk.TEST_GPG_ARGS[:] = PW
-        self.assertFalse(gk.backup(JID, fpr, dest))
-        gk.TEST_GPG_ARGS[:] = []
+        self.assertFalse(gk.backup_wraps(JID, fpr))
+        with self.assertRaises(gk.KeyError_) as c:
+            gk.backup(JID, fpr, dest, passphrase="not the one")
+        self.assertIn("Wrong passphrase", str(c.exception))
+        self.assertFalse(os.path.exists(dest))
+        self.assertFalse(gk.backup(JID, fpr, dest, passphrase=PP))   # the key's own passphrase, to export it
         self.assertIn(b"PRIVATE " + b"KEY BLOCK", open(dest, "rb").read())
 
     def test_name_must_end_in_suffix(self):
         fpr = gk.generate(JID)
         with self.assertRaises(gk.KeyError_):
-            gk.backup(JID, fpr, os.path.join(self.t, "key.asc"))
+            gk.backup(JID, fpr, os.path.join(self.t, "key.asc"), passphrase=PP)
+
+
+class NoPinentry(Base):
+    """2.1.2 regression: on a booted ISO gpg-agent's pinentry never showed a prompt in the confined tool
+    (gpg: "Operation cancelled", the window: "Cancelled at the passphrase prompt."), so every step that
+    needs a passphrase failed. Here every keyring's gpg-agent gets a pinentry that only records that it
+    was started and answers "cancelled", as on the ISO, and gpg is a wrapper that records its arguments
+    and environment. The library must do it all without a pinentry, and the passphrase must never be in
+    gpg's arguments or environment. (Up to 2.1.1 backup() and omemo_backup() took no passphrase and
+    went through pinentry: this fails there.)"""
+    SECRET = "Tr0ub4dor & 3 horse"
+
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.t, "log")
+        os.mkdir(self.log)
+        self.pin = os.path.join(self.t, "pinentry")
+        with open(self.pin, "w") as f:
+            f.write("#!/bin/sh\necho started >> %s/pinentry\necho 'OK ready'\n"
+                    "while read l; do case \"$l\" in BYE*) echo OK; exit 0;; "
+                    "GETPIN*|CONFIRM*) echo 'ERR 83886179 Operation cancelled <Pinentry>';; *) echo OK;; esac; done\n"
+                    % self.log)
+        wrap = os.path.join(self.t, "gpg")
+        with open(wrap, "w") as f:
+            f.write('#!/bin/sh\nh=; p=\nfor a in "$@"; do [ "$p" = --homedir ] && h=$a; p=$a; done\n'
+                    '[ -n "$h" ] && [ -d "$h" ] && [ ! -e "$h/gpg-agent.conf" ] && '
+                    'printf "pinentry-program %s\\n" > "$h/gpg-agent.conf"\n'
+                    'printf "%%s\\n" "$*" >> %s/argv\nenv >> %s/env\nexec %s "$@"\n'
+                    % (self.pin, self.log, self.log, shutil.which("gpg")))
+        os.chmod(self.pin, 0o755); os.chmod(wrap, 0o755)
+        self.saved_gpg = gk.GPG
+        gk.GPG = wrap
+
+    def tearDown(self):
+        gk.GPG = self.saved_gpg
+        super().tearDown()
+
+    def pinentry_started(self):
+        return os.path.exists(os.path.join(self.log, "pinentry"))
+
+    def logged(self):
+        text = ""
+        for n in ("argv", "env"):
+            if os.path.exists(os.path.join(self.log, n)):
+                with open(os.path.join(self.log, n), errors="replace") as f:
+                    text += f.read()
+        return text
+
+    def protected_key(self):
+        h = gk.homedir(JID)
+        fpr = mkkey(h, "xmpp:" + JID, passphrase=self.SECRET)
+        gk.kill_agent(h)                           # the fixture's agent; the library's gets the pinentry above
+        with open(os.path.join(h, "gpg-agent.conf"), "w") as f:
+            f.write("pinentry-program %s\n" % self.pin)
+        gk.set_ultimate(h, fpr)
+        return h, fpr
+
+    def test_no_pinentry_and_no_passphrase_in_argv_or_env(self):
+        # a key without a passphrase: backup wrapped with a new one, restored with it
+        fpr = gk.generate(JID)
+        dest = os.path.join(self.t, "a" + gk.BACKUP_SUFFIX)
+        self.assertTrue(gk.backup(JID, fpr, dest, passphrase=self.SECRET))
+        self.assertEqual(gk.import_file("bob@example.org", dest, passphrase=self.SECRET), [fpr])
+        # a new key with a passphrase, and the steps that sign with it
+        h2 = gk.homedir("carol@example.org")
+        f2 = gk.generate("carol@example.org", passphrase=self.SECRET)
+        self.assertIs(gk.key_protected(h2, [k for k in gk.list_keys(h2) if k.fpr == f2][0]), True)
+        gk.add_uid(h2, f2, "Carol <carol@example.org>", passphrase=self.SECRET)
+        gk.primary_uid(h2, f2, "Carol <carol@example.org>", passphrase=self.SECRET)
+        gk.revoke_uid(h2, f2, "Carol <carol@example.org>", passphrase=self.SECRET)
+        d2 = os.path.join(self.t, "c" + gk.BACKUP_SUFFIX)
+        self.assertFalse(gk.backup("carol@example.org", f2, d2, passphrase=self.SECRET))
+        # the OMEMO backup's encryption and decryption (gpg --symmetric in a temporary home)
+        out, _ = gk._symmetric(["--armor", "--symmetric", "--cipher-algo", "AES256", "--output", "-"], b"omemo", self.SECRET)
+        self.assertIn(b"BEGIN PGP MESSAGE", out)
+        plain, status = gk._symmetric(["--decrypt"], out, self.SECRET)
+        self.assertEqual(plain, b"omemo")
+        self.assertIn("DECRYPTION_OKAY", status)
+        self.assertFalse(self.pinentry_started(), "gpg-agent started a pinentry")
+        log = self.logged()
+        self.assertIn("--passphrase-fd", log)
+        self.assertNotIn(self.SECRET, log, "the passphrase reached gpg's arguments or environment")
+        gk.kill_agent(h2)
+
+    def test_missing_or_wrong_passphrase_fails_fast(self):
+        h, fpr = self.protected_key()
+        with self.assertRaises(gk.KeyError_) as c:
+            gk.add_uid(h, fpr, "Alice <alice@example.org>")        # no passphrase given: no prompt either
+        self.assertIn("needs a passphrase", str(c.exception))
+        with self.assertRaises(gk.KeyError_) as c:
+            gk.add_uid(h, fpr, "Alice <alice@example.org>", passphrase="wrong one")
+        self.assertIn("Wrong passphrase", str(c.exception))
+        with self.assertRaises(gk.KeyError_):
+            gk.backup(JID, fpr, os.path.join(self.t, "x" + gk.BACKUP_SUFFIX))
+        with self.assertRaises(gk.KeyError_):
+            gk._symmetric(["--armor", "--symmetric", "--output", "-"], b"x", None)
+        self.assertFalse(self.pinentry_started(), "gpg-agent started a pinentry")
+
+    def test_passphrase_rules(self):
+        self.assertIsNone(gk.passphrase_problem("x"))                 # an existing one: any length
+        self.assertIsNotNone(gk.passphrase_problem("x", new=True))     # a new one: at least 10
+        self.assertIsNone(gk.passphrase_problem("x" * gk.MIN_NEW_PASSPHRASE, new=True))
+        for bad in ("", None, "a\nb", "a\rb", "a\0b", "x" * (gk.MAX_PASSPHRASE + 1)):
+            self.assertIsNotNone(gk.passphrase_problem(bad), repr(bad)[:20])
+        self.assertIsNone(gk.new_passphrase_problem(self.SECRET, self.SECRET))
+        self.assertIn("differ", gk.new_passphrase_problem(self.SECRET, self.SECRET + "!"))
+        self.assertIn("at least", gk.new_passphrase_problem("short", "short"))
+        with self.assertRaises(gk.KeyError_):
+            gk.gpg(self.t, "--version", passphrase="a\nb")       # never a second line on the pipe
+
+    def test_window_asks_itself(self):
+        with open(BIN) as f:
+            src = f.read()
+        for s in ("def ask_passphrase", "e.set_visibility(False)", "gk.new_passphrase_problem(*got)",
+                  "gk.backup(jid, k.fpr, path, home, passphrase=pp)"):
+            self.assertTrue(s in src, s)
+        self.assertNotIn("in its own window", src)
 
 
 class CommandLine(Base):

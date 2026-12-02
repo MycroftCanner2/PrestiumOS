@@ -1,6 +1,8 @@
 # Prestium Keys (Gajim's OpenPGP key): a session bus with one name only, GnuPG's passphrase prompter
 # (compatibility audit: with no bus at all, its gpg-agent's pinentry could not show a prompt, so
 # generating a protected key, a backup's new passphrase, importing from Kleopatra with an added user
-# ID and editing a protected key all failed). It holds Gajim's private key; its own file dialogs
+# ID and editing a protected key all failed). 2.1.2: the tool asks for passphrases itself and its gpg
+# never starts a pinentry; the name stays for a gpg-agent it started that then serves Gajim's gpg (and
+# its pinentry). It holds Gajim's private key; its own file dialogs
 # (GTK 3, in the process) only see what its AppArmor profile allows.
 include pinentry
