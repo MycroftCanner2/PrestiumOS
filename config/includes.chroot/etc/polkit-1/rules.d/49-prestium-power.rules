@@ -5,7 +5,8 @@
 // save a connection, such as the static address a Qubes HVM needs (the live user cannot authenticate as
 // admin, so without them no connection could be set up).
 // What a program of "user" could do with them is undone by prestium-mac-guard (a MAC setting other than
-// preserve/random, IPv6, "shared" mode are reset and the device disconnected).
+// preserve/random is reset and the device disconnected; "shared" mode is turned off again). IPv6 a
+// program might turn on goes nowhere: ip6tables drops all of it.
 // 2.0 r5 (audit): NetworkManager is an allow-list now (was every org.freedesktop.NetworkManager.*
 // action). Not granted: Wi-Fi hotspot/connection sharing (wifi.share.*), hostname and global DNS
 // changes, NetworkManager reload, checkpoints, statistics and connectivity-check toggles; those

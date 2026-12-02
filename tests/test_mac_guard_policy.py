@@ -73,33 +73,61 @@ class Policy(unittest.TestCase):
         # and it can be wrapped as Update's argument
         GLib.Variant.new_tuple(g.repaired_variant(raw, [sec]))
 
-    # 2.1.2 (PRE-13 L2): IPv6 and NetworkManager's shared mode
+    # 2.1.2 (PRE-13 L2, amended): shared mode only; IPv6 is not the guard's business any more
     def test_ip_policy(self):
-        self.assertEqual(g.ipv6_violations({"ipv6": {"method": "disabled"}}), [])
-        self.assertEqual(g.ipv6_violations({"connection": {"type": "802-3-ethernet"}}), [])   # default: disabled
-        for m in ("auto", "dhcp", "link-local", "manual", "ignore", "shared"):
-            self.assertTrue(g.ipv6_violations({"ipv6": {"method": m}}), m)
-        self.assertEqual(g.shared_violations({"ipv4": {"method": "auto"}}), [])
+        self.assertFalse(hasattr(g, "ipv6_violations"), "the guard checks IPv6 again")
+        self.assertEqual(g.shared_violations({"ipv4": {"method": "auto"}, "ipv6": {"method": "auto"}}), [])
+        for m in ("auto", "dhcp", "link-local", "manual", "ignore", "disabled"):
+            self.assertEqual(g.shared_violations({"ipv6": {"method": m}}), [], m)
         self.assertTrue(g.shared_violations({"ipv4": {"method": "shared"}}))
         self.assertTrue(g.shared_violations({"ipv6": {"method": "shared"}}))
-        lo = {"connection": {"type": "loopback"}, "ipv4": {"method": "manual"}, "ipv6": {"method": "manual"}}
-        self.assertEqual(g.ipv6_violations(lo) + g.shared_violations(lo), [])
+        lo = {"connection": {"type": "loopback"}, "ipv4": {"method": "shared"}}
+        self.assertEqual(g.shared_violations(lo), [])
+        # NetworkManager's boot-time wired connection: nothing to fix, fixed_settings changes nothing
+        wired = {"connection": {"id": "Wired connection 1", "type": "802-3-ethernet"},
+                 "ipv4": {"method": "auto"}, "ipv6": {"method": "auto", "addr-gen-mode": 1}}
+        self.assertEqual(g.mac_violations(wired) + g.shared_violations(wired), [])
+        self.assertEqual(g.fixed_settings(wired, macs=False), wired)
         bad = {"ipv4": {"method": "shared"}, "ipv6": {"method": "manual", "addresses": [1], "gateway": "fe80::1"}}
         f = g.fixed_settings(bad)
-        self.assertEqual((f["ipv4"]["method"], f["ipv6"]), ("auto", {"method": "disabled"}))
+        self.assertEqual(f["ipv4"]["method"], "auto")
+        self.assertEqual(f["ipv6"], {"method": "manual", "addresses": [1], "gateway": "fe80::1"})   # untouched
         self.assertEqual(bad["ipv4"]["method"], "shared")   # a copy
+        f = g.fixed_settings({"ipv6": {"method": "shared", "addresses": [1]}})
+        self.assertEqual(f["ipv6"], {"method": "disabled"})   # shared IPv6: a non-sharing value
         raw = GLib.Variant("a{sa{sv}}", {
             "connection": {"id": GLib.Variant("s", "x"), "type": GLib.Variant("s", "802-3-ethernet")},
             "802-3-ethernet": {"assigned-mac-address": GLib.Variant("s", "permanent")},
             "ipv4": {"method": GLib.Variant("s", "shared")},
             "ipv6": {"method": GLib.Variant("s", "auto"), "address-data": GLib.Variant("aa{sv}", [])}})
         out = g.repaired_variant(raw).unpack()
-        self.assertEqual((out["ipv4"]["method"], out["ipv6"]), ("auto", {"method": "disabled"}))
+        self.assertEqual((out["ipv4"]["method"], out["ipv6"]["method"]), ("auto", "auto"))
+        self.assertIn("address-data", out["ipv6"])
         self.assertEqual(out["802-3-ethernet"]["assigned-mac-address"], "preserve")
-        # nomacspoof: IP settings fixed, MAC settings left as they are
+        # nomacspoof: shared mode fixed, MAC settings left as they are
         out = g.repaired_variant(raw, macs=False).unpack()
         self.assertEqual(out["802-3-ethernet"]["assigned-mac-address"], "permanent")
-        self.assertEqual(out["ipv6"], {"method": "disabled"})
+        self.assertEqual(out["ipv4"]["method"], "auto")
+
+    # 2.1.2: IPv6 is the firewall's job, not the guard's: ferm's ip6 table and the early drop-all keep
+    # every interface (ones NetworkManager brings up later too) closed to IPv6
+    def test_ipv6_blocked_by_the_firewall(self):
+        root = os.path.join(os.path.dirname(SRC), "..", "..", "..")
+        ferm = open(os.path.join(root, "etc", "ferm", "ferm.conf")).read()
+        v6 = ferm[ferm.index("domain ip6 {"):]
+        for c in ("INPUT", "FORWARD", "OUTPUT"):
+            body = v6[v6.index("chain %s {" % c):]
+            body = body[:body.index("}")]
+            self.assertIn("policy DROP;", body, c)
+            accepts = [l.strip() for l in body.splitlines() if "ACCEPT" in l]
+            self.assertTrue(all(l == "mod state state (ESTABLISHED) ACCEPT;" for l in accepts), (c, accepts))
+            self.assertNotIn("interface", body, c)   # no per-interface exception
+        early = open(os.path.join(root, "usr", "local", "sbin", "prestium-firewall-early")).read()
+        self.assertIn("for t in iptables-legacy ip6tables-legacy; do", early)
+        for c in ("INPUT", "OUTPUT", "FORWARD"):
+            self.assertIn("$t -w -P %s DROP" % c, early)
+        self.assertIn("ExecStop=/usr/local/sbin/prestium-firewall-early",
+                      open(os.path.join(root, "etc", "systemd", "system", "ferm.service.d", "prestium-failclosed.conf")).read())
 
 class XenPV(unittest.TestCase):
     """quick_qubes: a Xen paravirtual card (Qubes OS) keeps its host-assigned address."""
