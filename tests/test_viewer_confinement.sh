@@ -45,8 +45,13 @@ while read -r id bin f; do
   grep -q "prestium.pinentry \\\\" "$H" >/dev/null; n=$(grep -c "\b$f\b" "$H"); [ "$n" -ge 2 ] && ok "hook enforces and checks $f" || bad "hook lists $f $n times (want 2)"
   grep -qx "0644 root root /etc/apparmor.d/$f" "$PM" && ok "perms: $f" || bad "perms: $f"
 done <<<"$TABLE"
-grep -q '^rm -f /etc/apparmor.d/loupe /etc/apparmor.d/local/loupe$' "$H" && ok "hook drops Debian's unconfined loupe profile" || bad "Debian loupe profile kept"
-grep -q '^rm -f /etc/apparmor.d/usr.bin.evince /etc/apparmor.d/local/usr.bin.evince$' "$H" && ok "hook drops Debian's evince profiles" || bad "Debian evince profile kept"
+# 2.1.2: Debian's loupe and usr.bin.evince go by what they define (aa-replace-packaged.py on AA_OURS;
+# the removal itself: tests/test_apparmor_boot_load.sh)
+AAO=$(sed -n '/^AA_OURS="/,/"$/p' "$H")
+grep -q '^python3 -I /usr/share/prestium/build/aa-replace-packaged.py /etc/apparmor.d \$AA_OURS' "$H" && grep -qw usr.bin.loupe <<<"$AAO" \
+  && ok "hook drops Debian's unconfined loupe profile (packaged, collides with usr.bin.loupe)" || bad "Debian loupe profile kept"
+grep -q '^python3 -I /usr/share/prestium/build/aa-replace-packaged.py /etc/apparmor.d \$AA_OURS' "$H" && grep -qw prestium.evince <<<"$AAO" \
+  && ok "hook drops Debian's evince profiles (packaged, collide with prestium.evince)" || bad "Debian evince profile kept"
 # Evince reads the browsers' and torrents' folders like the other viewers (prestium-user-files), never writes or links there
 grep -q 'include <abstractions/prestium-viewer>' "$A/prestium.evince" && ! grep -Eq 'deny .*(Tor Browser|I2P Browser|Torrents)/.* [a-z]*r' "$A/prestium.evince" \
   && [ "$(grep -Ec '^  deny "?@\{HOME\}/(Tor Browser|I2P Browser|Torrents)/\*\*"? wl,$' "$A/prestium.evince")" = 9 ] \

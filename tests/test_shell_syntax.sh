@@ -45,7 +45,8 @@ for f in \
   "$root/config/includes.chroot/usr/local/sbin/prestium-bootclock" \
   "$root/config/includes.chroot/usr/local/sbin/prestium-wl-broker" \
   "$root/config/includes.chroot/usr/local/bin/prestium-wl" \
-  "$root/config/includes.chroot/usr/share/prestium/build/aa-attach-check.py"
+  "$root/config/includes.chroot/usr/share/prestium/build/aa-attach-check.py" \
+  "$root/config/includes.chroot/usr/share/prestium/build/aa-replace-packaged.py"
 do
   # bytecode goes to a throw-away prefix, never into config/includes.chroot (live-build would ship it)
   if ! PYTHONPYCACHEPREFIX="${TMPDIR:-/tmp}/prestium-pycache.$$" python3 -m py_compile "$f"; then
