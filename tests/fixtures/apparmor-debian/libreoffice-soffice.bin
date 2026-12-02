@@ -1,0 +1,7 @@
+# Test fixture (not Debian's file): the header of libreoffice-common 4:26.x's soffice.bin profile, the file
+# renamed from usr.lib.libreoffice.program.soffice.bin (same profile, same attachment)
+abi <abi/3.0>,
+include <tunables/global>
+profile libreoffice-soffice /usr/lib/libreoffice/program/soffice.bin flags=(complain) {
+  include <abstractions/base>
+}

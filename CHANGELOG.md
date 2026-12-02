@@ -302,6 +302,24 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   2.1.2, so an image built from this tree doesn't call itself 2.1.1. The README keeps the 2.1.1
   torrent as the download and says 2.1.2 is source only. Test: `tests/test_version.sh` (also: a
   version with a torrent has a dated section, an unreleased one has no torrent).
+- **AppArmor: Debian's replaced profiles found by what they define (build stopped at hook 0600).**
+  libreoffice-common 4:26.x renamed `usr.lib.libreoffice.program.oosplash` and `...soffice.bin` to
+  `libreoffice-oosplash` and `libreoffice-soffice.bin` (same profiles, same attachments). Hook 0600
+  removed Debian's conflicting profiles by file name, so it missed them, and `aa-attach-check.py` stopped
+  the build. Hook 0600 now runs `aa-replace-packaged.py` on its list of Prestium profiles (`AA_OURS`,
+  also given to the check): every file in `/etc/apparmor.d` that a package owns (`dpkg-query -S`) and
+  that defines a profile with a Prestium profile's name, or attaching to a program a Prestium profile
+  attaches to (globs included), is removed with its `local/` file, and each removal is logged with the
+  package, the file's profiles and the collision. That covers the old and new LibreOffice names,
+  apparmor's `firefox` and `loupe`, evince's `usr.bin.evince`, and a renamed LibreWolf profile (hook
+  0400 still removes `librewolf` by name). A colliding file no package owns is left (`W:`), and
+  `aa-attach-check.py`, unchanged, still stops the build on it or any other conflict. Run (`--dry-run`) on the
+  AppArmor files of every package in a build cache (apparmor 4.1.0, apparmor-profiles and -extra,
+  evince, libreoffice-common 4:25.2.3, librewolf, tor, lightdm, isc-dhcp-client, man-db) it names exactly
+  those six files; no Debian profile there collides with Prestium's VLC, KeePassXC, Claws Mail or other profiles, and no Prestium
+  profile replaces a Thunderbird one. Tests: `tests/test_aa_replace_packaged.sh` (renamed file, name
+  and glob collisions, unowned file left and the check failing, `--dry-run`, `local/`);
+  `tests/test_apparmor_boot_load.sh` with fixtures under the 4:26.x names.
 - **Tests.** `tests/test_mac_guard_dbus.py` waits for the flag file and the egress filter instead of
   reading them once (it failed now and then under load).
 - **Build provenance (second outside review).** The tree records the commit its build stages came from
