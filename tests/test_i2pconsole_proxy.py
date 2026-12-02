@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2.1.1 (PRE-15, F-27): the filtering proxy in front of i2pd's web console (prestium-i2pconsole-proxy).
+"""2.1.2 (PRE-15, F-27): the filtering proxy in front of i2pd's web console (prestium-i2pconsole-proxy).
 A stand-in console answers with the markup i2pd 3.0.0's daemon/HTTPServer.cpp writes (ShowPageHead,
 ShowStatus with its "extaddr" table and Router Ident, ShowTransportSessions, ShowTunnels, ShowCommands,
 the command redirect), with i2pd's basic auth, and optionally gzip, chunked transfer, another encoding,

@@ -3,7 +3,7 @@
 socket: start | panel | menu | lock | set-password | osk | display-settings | scale | wallpaper | screenshot | screenshot-area |
 status | i2p-apply JSON | tor-mode apply|cancel|revert|reconnect | set-clock DATE TIME |
 i2p-reseed [--file PATH] | localweb console|torrents|irc-i2p|irc-tor |
-torrent-add magnet:?...|--file PATH (2.1.1, PRE-13 H1). The caller never gets that socket;
+torrent-add magnet:?...|--file PATH (2.1.2, PRE-13 H1). The caller never gets that socket;
 see /usr/local/sbin/prestium-wl-broker."""
 import os, socket, sys
 OK = ("start", "panel", "menu", "lock", "set-password", "osk", "display-settings", "scale", "wallpaper", "screenshot", "screenshot-area", "status")
@@ -30,7 +30,7 @@ elif len(sys.argv) == 2 and sys.argv[1] == "i2p-reseed":
 elif len(sys.argv) == 4 and sys.argv[1] == "i2p-reseed" and sys.argv[2] == "--file" and sys.argv[3].startswith("/") \
         and "\n" not in sys.argv[3] and len(sys.argv[3]) <= 4000:
     req = "i2p-reseed --file " + sys.argv[3]
-# 2.1.1 (PRE-13 H1): the local-only Firefox (as prestium-localweb) and adding a torrent through it
+# 2.1.2 (PRE-13 H1): the local-only Firefox (as prestium-localweb) and adding a torrent through it
 elif len(sys.argv) == 3 and sys.argv[1] == "localweb" and sys.argv[2] in ("console", "torrents", "irc-i2p", "irc-tor"):
     req = "localweb " + sys.argv[2]
 elif len(sys.argv) == 3 and sys.argv[1] == "torrent-add" and sys.argv[2].startswith("magnet:?") \

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Prestium 2.1.1 (PRE-15): a very small xdg-desktop-portal for the local-only Firefox, on its own
+"""Prestium 2.1.2 (PRE-15): a very small xdg-desktop-portal for the local-only Firefox, on its own
 private bus (see prestium-localfox-start). It runs as prestium-localweb and answers two interfaces:
 
   org.freedesktop.portal.Settings     the look: org.gnome.desktop.interface (gtk-theme, icon-theme,

@@ -3,13 +3,13 @@
 # 0200's patch to the real, pinned The Lounge (the staged tarball), runs it on a free port and signs
 # in over socket.io: the launch token is accepted once, the browser gets its own token, the next
 # launch token is written (group-readable file, only its hash in the user file) and works once too.
-# Also checks prestium-irc no longer handles the token (the broker does, 2.1.1). Needs node and the staged
+# Also checks prestium-irc no longer handles the token (the broker does, 2.1.2). Needs node and the staged
 # thelounge.tar (scripts/fetch-thirdparty.sh); SKIPs the live part otherwise.
 set -u; R=$(cd "$(dirname "$0")/.." && pwd); I=$R/config/includes.chroot; fail=0
 ok(){ echo "OK   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 H=$R/config/hooks/live/0200-prestium-thirdparty.hook.chroot
 IRC=$I/usr/local/bin/prestium-irc; LF=$I/usr/local/bin/prestium-localfox; S=$I/usr/local/sbin/prestium-thelounge-setup
-# 2.1.1 (PRE-13 H1): the Wayland broker reads the token (root), writes the one-off page in the local-only
+# 2.1.2 (PRE-13 H1): the Wayland broker reads the token (root), writes the one-off page in the local-only
 # Firefox's own directory and starts it as prestium-localweb; prestium-irc only names the page. The
 # handoff itself is run in tests/test_localweb_broker.py.
 B=$I/usr/local/sbin/prestium-wl-broker

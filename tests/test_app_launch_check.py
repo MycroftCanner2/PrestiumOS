@@ -74,11 +74,11 @@ for real in ("/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-sc
             "gajim: installed scanner %s not covered" % real)
 
 # --- local Firefox: no Wayland proxy ------------------------------------------------------------------
-# 2.1.1 (PRE-13 H1): the Wayland broker starts it (as prestium-localweb) with that environment, through
+# 2.1.2 (PRE-13 H1): the Wayland broker starts it (as prestium-localweb) with that environment, through
 # /usr/local/lib/prestium/prestium-localfox-start; tests/test_localweb_broker.py runs that path
 BR = open(os.path.join(I, "usr/local/sbin/prestium-wl-broker")).read()
 ST = open(os.path.join(I, "usr/local/lib/prestium/prestium-localfox-start")).read()
-# 2.1.1 (PRE-15): the start script keeps Firefox's command line in $FF (start, and open for a new tab)
+# 2.1.2 (PRE-15): the start script keeps Firefox's command line in $FF (start, and open for a new tab)
 chk('"MOZ_DISABLE_WAYLAND_PROXY": "1"' in BR and 'FF="/opt/firefox/firefox ' in ST and 'exec $FF "file://$2"' in ST
     and "MOZ_DISABLE_WAYLAND_PROXY" not in ST,
     "prestium-localfox: Wayland proxy off (broker environment) when Firefox starts", "prestium-localfox: Wayland proxy on")

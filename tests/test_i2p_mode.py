@@ -96,7 +96,7 @@ check("outproxy = http://5d4s7pcvfdpftfk7npc7hllyujhufsdprtrf4o53i44rgsa2xbwa.b3
       and "inbound.length = 5" in w and "outbound.length = 5" in w, "browser proxy: StormyCloud, 5 hops")
 for s in ("socks-outproxy-tcp", "socks-outproxy-udp"):
     b = sect(tun, s)
-    # 2.1.1 (PRE-13 M2): the SOCKS outproxy follows the hop setting too (it stayed at 1 before)
+    # 2.1.2 (PRE-13 M2): the SOCKS outproxy follows the hop setting too (it stayed at 1 before)
     check("port = 4500" in b and "destination = 5d4s7pcvfdpftfk7npc7hllyujhufsdprtrf4o53i44rgsa2xbwa.b32.i2p" in b
           and "inbound.length = 5" in b and "outbound.length = 5" in b
           and "inbound.lengthVariance = 0" in b and "outbound.lengthVariance = 0" in b

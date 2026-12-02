@@ -34,19 +34,19 @@ start in turn is restricted again. Requests (one line on /run/prestium-wl/broker
                      way, then prestium-i2p-reseed runs as root; "progress LINE" lines, then "ok rc 0"
                      or "error rc N" / "error cancelled" (security review F-07; no sudo rule)
   localweb PAGE      open one of Prestium's local pages in the local-only Firefox: console | torrents |
-                     irc-i2p | irc-tor (2.1.1, PRE-13 H1). The browser runs as the system user
+                     irc-i2p | irc-tor (2.1.2, PRE-13 H1). The browser runs as the system user
                      prestium-localweb (the only uid the firewall lets reach 127.0.0.1:7071/7685/9000/9010),
                      as its own transient service, on a second restricted socket
                      /run/prestium-wl/<uid>/localweb/apps (group prestium-localweb). The Lounge's
                      sign-in token is read here (root) and reaches the browser in a one-off page in its
-                     own private directory, never in a command line. 2.1.1 (PRE-15): one browser and
+                     own private directory, never in a command line. 2.1.2 (PRE-15): one browser and
                      one window; each page opens as a tab (Firefox's remote, on the browser's own
                      private D-Bus); the console is http://127.0.0.1:7071/, its filter
                      (prestium-i2pconsole-proxy), which signs in itself and removes this computer's
                      address: the browser never gets the console password. The browser gets the
                      desktop's look (theme, dark mode, icons, cursor, font), read here from the user's
                      settings and checked against the installed themes. "ok ..." or "error ..."
-                     Also for that browser (2.1.1, PRE-15), on /run/prestium-wl/<uid>/localweb/picker
+                     Also for that browser (2.1.2, PRE-15), on /run/prestium-wl/<uid>/localweb/picker
                      (only the uid prestium-localweb may use it): "pick TITLE" shows a file dialog as
                      the user on the full socket; only the file chosen there (16 MB at most) is read as
                      the user and copied into prestium-localweb's own picked/ folder (removed after
@@ -55,7 +55,7 @@ start in turn is restricted again. Requests (one line on /run/prestium-wl/broker
                      copy is made by a process of the user, from a descriptor the broker opened).
   torrent-add magnet:?... | torrent-add --file PATH   add a torrent to I2P Torrents after the person at
                      the screen confirms; the file is read as the user, the RPC call is made as
-                     prestium-localweb (2.1.1, PRE-13 H1)
+                     prestium-localweb (2.1.2, PRE-13 H1)
   osk                toggle the on-screen keyboard (wvkbd)
   display-settings   output settings (wdisplays)
   scale              apply ~/.config/prestium/scale to every output (wlr-randr)
@@ -114,12 +114,12 @@ SET_CLOCK = _test_env("PRESTIUM_WL_SET_CLOCK", "/usr/local/sbin/prestium-set-clo
 I2P_RESEED = _test_env("PRESTIUM_WL_I2P_RESEED", "/usr/local/sbin/prestium-i2p-reseed")
 CLOCK_RE = re.compile(r"\A([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)\Z")
 RESEED_PATH_RE = re.compile(r"\A/[^\x00-\x1f\x7f]{1,4000}\Z")
-# 2.1.1 (PRE-13 H1): the local-only Firefox, as its own system user (see "localweb" above)
+# 2.1.2 (PRE-13 H1): the local-only Firefox, as its own system user (see "localweb" above)
 LOCALWEB_USER = _test_env("PRESTIUM_WL_LOCALWEB_USER", "prestium-localweb")
 LOCALWEB_HOME = _test_env("PRESTIUM_WL_LOCALWEB_HOME", "/var/lib/prestium-localweb")
 LOCALFOX_START = _test_env("PRESTIUM_WL_LOCALFOX_START", "/usr/local/lib/prestium/prestium-localfox-start")
 TORRENT_ADD = _test_env("PRESTIUM_WL_TORRENT_ADD", "/usr/local/lib/prestium/prestium-localweb-torrent-add")
-# 2.1.1 (PRE-15): one service for the browser, one short one per extra tab
+# 2.1.2 (PRE-15): one service for the browser, one short one per extra tab
 LOCALWEB_UNIT = "prestium-localfox"
 LOCALWEB_RUNTIME = "/run/" + LOCALWEB_UNIT
 # 2.1.2: timeouts of a page request, longest last: the start script's "open" waits at most 45 s for a
@@ -135,7 +135,7 @@ TORRENTS_URL = _test_env("PRESTIUM_WL_TORRENTS_URL", "/run/prestium-torrents/url
 LOUNGE = {"irc-i2p": (9000, _test_env("PRESTIUM_WL_LOUNGE_TOKEN", "/run/prestium-thelounge-launch/token"), "thelounge.service"),
           "irc-tor": (9010, _test_env("PRESTIUM_WL_LOUNGE_TOR_TOKEN", "/run/prestium-thelounge-tor-launch/token"), "thelounge-tor.service")}
 LOCALWEB_PAGES = ("console", "torrents", "irc-i2p", "irc-tor")
-# 2.1.1 (PRE-15): the console only through its filter (7071), never with a password in the URL
+# 2.1.2 (PRE-15): the console only through its filter (7071), never with a password in the URL
 LOCALWEB_URL_RE = re.compile(r"\Ahttp://127\.0\.0\.1:(7071|7685|9000|9010)/[A-Za-z0-9/._#-]{0,300}\Z")
 LOOK_NAME_RE = re.compile(r"\A[A-Za-z0-9 ._+-]{1,64}\Z")
 LOOK_FONT_RE = re.compile(r"\A[A-Za-z0-9 ._,+-]{1,80}\Z")
@@ -238,7 +238,7 @@ INVISIBLE = {"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800", "\u180e"}
 ALWAYS_HIDDEN = re.compile("[\u034f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
 def safe_file_name(path, limit=120):
-    """2.1.1 (PRE-15): a plain file name from a path (no folders, no leading dot, no control characters)."""
+    """2.1.2 (PRE-15): a plain file name from a path (no folders, no leading dot, no control characters)."""
     n = os.path.basename(path or "")
     n = re.sub(r"[^\w .,+()\[\]-]", "_", n, flags=re.UNICODE)
     while len(n.encode()) > limit:
@@ -400,7 +400,7 @@ class Session:
             c.send(ctx, 2, wstring("prestium-apps"))
             c.send(ctx, 3, wstring(str(self.uid)))
             c.send(ctx, 4)
-            # 2.1.1 (PRE-13 H1): a second restricted listener for the local-only Firefox, which runs as
+            # 2.1.2 (PRE-13 H1): a second restricted listener for the local-only Firefox, which runs as
             # prestium-localweb and so can't open the apps socket (group "user"); only that group may
             # open this one. Skipped (logged) without that group.
             try:
@@ -452,7 +452,7 @@ class Session:
         return close_r, close_w
 
     def picker_listener(self):
-        """2.1.1 (PRE-15): /run/prestium-wl/<uid>/localweb/picker, root:prestium-localweb 0660 in the
+        """2.1.2 (PRE-15): /run/prestium-wl/<uid>/localweb/picker, root:prestium-localweb 0660 in the
         0750 directory; requests are answered only for the uid prestium-localweb."""
         lgid = grp.getgrnam(LOCALWEB_USER).gr_gid
         try:
@@ -859,7 +859,7 @@ class Session:
         log("uid %d: I2P reseed finished, exit %d" % (self.uid, rc), crit=rc != 0)
         return ("ok rc 0" if rc == 0 else "error rc %d" % rc)
 
-    # ---------------- 2.1.1 (PRE-13 H1): the local-only Firefox as prestium-localweb ----------------
+    # ---------------- 2.1.2 (PRE-13 H1): the local-only Firefox as prestium-localweb ----------------
 
     def _as_localweb(self, lw, argv, **kw):
         """Run argv as prestium-localweb (no supplementary groups), never as root: what it writes lands
@@ -871,7 +871,7 @@ class Session:
     def localweb_url(self, page):
         """The page's URL (with The Lounge's token), or "error ..." (read as root: the files are root's)."""
         if page == "console":
-            # 2.1.1 (PRE-15): its filter signs in; the browser never gets the password
+            # 2.1.2 (PRE-15): its filter signs in; the browser never gets the password
             return "http://127.0.0.1:7071/"
         if page == "torrents":
             try:
@@ -891,7 +891,7 @@ class Session:
         return "http://127.0.0.1:%d/packages/thelounge-prestium-autologin/autologin.html#%s" % (port, t)
 
     def look(self):
-        """2.1.1 (PRE-15): the desktop's look for the local-only Firefox, from the user's settings
+        """2.1.2 (PRE-15): the desktop's look for the local-only Firefox, from the user's settings
         (org.gnome.desktop.interface, read as the user). Only installed themes and plain values pass;
         anything else is left out (the default)."""
         out = {}
@@ -961,7 +961,7 @@ class Session:
             subprocess.Popen([LOCALFOX_START, "start", path], env=dict(env, **self.look()), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return self._localweb_done(page, False)
-        # 2.1.1 (PRE-15): one browser; a running one gets the page as a new tab. 2.1.2: the decision and
+        # 2.1.2 (PRE-15): one browser; a running one gets the page as a new tab. 2.1.2: the decision and
         # the start are made under one lock, so two first requests at once can't both try to create the
         # unit; a request while the browser is still starting becomes a new tab, and the start script
         # waits for the browser there. A unit that is still going away (the browser just closed) is
@@ -1390,7 +1390,7 @@ def dispatch(uid, cmd, pid=0, emit=None):
         return s.screenshot(cmd == "screenshot-area")
     return "error unknown request"
 
-# 2.1.1 (PRE-15): the session whose local-only Firefox was opened last gets its downloads
+# 2.1.2 (PRE-15): the session whose local-only Firefox was opened last gets its downloads
 localweb_owner = None
 too_big = set()
 COPY_HELPER = r"""
@@ -1548,7 +1548,7 @@ def main():
     except KeyError:
         os.chmod(BROKER, 0o666)
     threading.Thread(target=reaper, daemon=True).start()
-    threading.Thread(target=downloads_mover, daemon=True).start()   # 2.1.1 (PRE-15)
+    threading.Thread(target=downloads_mover, daemon=True).start()   # 2.1.2 (PRE-15)
     subprocess.run(["systemd-notify", "--ready"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log("listening on %s" % BROKER)
     srv.serve_forever()

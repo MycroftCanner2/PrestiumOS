@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Prestium 2.1.1 (PRE-13 H1): add one torrent to i2pd's torrent client. Run only by the Wayland
+"""Prestium 2.1.2 (PRE-13 H1): add one torrent to i2pd's torrent client. Run only by the Wayland
 broker ("torrent-add"), as the system user prestium-localweb (the only uid the firewall lets reach
 127.0.0.1:7685), after the person at the screen confirmed it. Reads one JSON object on stdin:
 {"base": "http://127.0.0.1:7685/<secret>/", "arguments": {"filename": "magnet:?..."} or {"metainfo": BASE64}}.

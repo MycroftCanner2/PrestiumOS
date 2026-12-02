@@ -26,7 +26,7 @@ H=/home/user
 grep -q 'DL="$HOME/I2P Browser"' "$I/usr/local/bin/librewolf-i2p" && grep -q -- '--bind "$DL" "$DL"' "$I/usr/local/bin/librewolf-i2p" \
   && ok "librewolf-i2p binds only ~/I2P Browser" || bad "librewolf-i2p download folder"
 grep -q 'pref("browser.download.dir", "/home/user/I2P Browser");' "$I/home/user/.librewolf/librewolf.overrides.cfg" && ok "LibreWolf download.dir" || bad "LibreWolf download.dir"
-# 2.1.1 (PRE-13 H1): the local-only Firefox runs as prestium-localweb and sees no home: its own folder
+# 2.1.2 (PRE-13 H1): the local-only Firefox runs as prestium-localweb and sees no home: its own folder
 grep -q 'user_pref("browser.download.dir", "/var/lib/prestium-localweb-downloads");' "$I/usr/local/share/prestium-localfox/user.js" && ok "local Firefox download.dir" || bad "local Firefox download.dir"
 grep -qx 'attach_save_dir=/home/user/Downloads' "$I/home/user/.claws-mail/clawsrc" && grep -qx 'attach_load_dir=/home/user/Downloads' "$I/home/user/.claws-mail/clawsrc" && ok "Claws Mail saves attachments in ~/Downloads" || bad "clawsrc attach_save_dir"
 for f in "$I/home/user/.librewolf/librewolf.overrides.cfg" "$I/home/user/.config/librewolf/librewolf/librewolf.overrides.cfg"; do
@@ -180,7 +180,7 @@ deny $2 $H/Documents/f.pdf w
 deny $2 $H/Desktop/f.pdf w
 EOT
 done
-# 2.1.1 (PRE-13 H1): the local-only Firefox (user prestium-localweb, ProtectHome=yes) has its own home and
+# 2.1.2 (PRE-13 H1): the local-only Firefox (user prestium-localweb, ProtectHome=yes) has its own home and
 # download folder, and no rule for anything in /home (a .torrent is added with "prestium-torrents FILE")
 echo "== prestium-localfox: its own home and download folder, nothing in /home"
 run opt.firefox.firefox <<EOT

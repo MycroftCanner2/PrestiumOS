@@ -137,7 +137,7 @@ class Guard(dbusmock.DBusTestCase):
         return lambda: conn.GetSettings(dbus_interface="org.freedesktop.NetworkManager.Settings.Connection")
 
     def test_ipv6_auto_set_back_quietly(self):
-        # 2.1.1 (PRE-13 L2): NetworkManager fills in ipv6.method=auto for a new connection; set back, no flag
+        # 2.1.2 (PRE-13 L2): NetworkManager fills in ipv6.method=auto for a new connection; set back, no flag
         self.start_guard()
         get = self.add_conn("Home", "11111111-2222-3333-4444-666666666666",
                             {"ipv6": {"method": "auto", "addresses": dbus.Array([], signature="(ayuay)")}})
@@ -154,7 +154,7 @@ class Guard(dbusmock.DBusTestCase):
         self.assertTrue(wait(lambda: "share this computer's network" in self.flags()), self.flags())
 
     def test_nomacspoof_keeps_ip_checks_only(self):
-        # 2.1.1 (PRE-13 L2): nomacspoof turns the MAC checks off (the real address is in use on
+        # 2.1.2 (PRE-13 L2): nomacspoof turns the MAC checks off (the real address is in use on
         # purpose), but IPv6 and shared mode are still enforced
         with open(os.path.join(self.tmp, "cmdline"), "w") as f:
             f.write("boot=live nomacspoof\n")

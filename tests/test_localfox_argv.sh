@@ -1,9 +1,9 @@
 #!/bin/bash
-# Prestium 2.1.1 (PRE-13 H1): the local-only Firefox runs as the system user prestium-localweb, started
+# Prestium 2.1.2 (PRE-13 H1): the local-only Firefox runs as the system user prestium-localweb, started
 # by the Wayland broker. The user's launcher (prestium-localfox) only names a page to the broker
 # (prestium-wl localweb PAGE): no sg, no URL with a secret in any command line. The start script the
 # broker runs (prestium-localfox-start) passes the profile and the one-off page to Firefox as arguments,
-# never in a shell string. 2.1.1 (PRE-15): one window (Firefox's remote on a private bus). Runs both with stubs (a recorder for prestium-wl and for Firefox).
+# never in a shell string. 2.1.2 (PRE-15): one window (Firefox's remote on a private bus). Runs both with stubs (a recorder for prestium-wl and for Firefox).
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)
 I=$R/config/includes.chroot
@@ -40,7 +40,7 @@ grep -q '"/usr/local/bin/prestium-localfox", \["prestium-localfox", "torrents"\]
   && grep -q '"/usr/local/bin/prestium-wl", "torrent-add"' "$I/usr/local/bin/prestium-torrents" && ! grep -q 'urllib.request.Request' "$I/usr/local/bin/prestium-torrents" \
   && ok "prestium-torrents: adds through the broker, opens the page by name" || bad "prestium-torrents still talks to the RPC itself"
 # the start script (as prestium-localweb): argv to Firefox, page and launch file checked.
-# 2.1.1 (PRE-15): one profile ("main"), Firefox's remote on the browser's private bus ("start" runs the
+# 2.1.2 (PRE-15): one profile ("main"), Firefox's remote on the browser's private bus ("start" runs the
 # bus, the portal and Firefox; "open" asks the running one for a new tab), the desktop's look checked.
 H="$T/home"; mkdir -p "$H/launch" "$T/rt" "$T/themes/themes/Adwaita" "$T/themes/icons/Adwaita"; : > "$H/launch/0123abcd.html"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done > "%s/argv"\nenv > "%s/ffenv"\n' "$T" "$T" > "$T/bin/ff"

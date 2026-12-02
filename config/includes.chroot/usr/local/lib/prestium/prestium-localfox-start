@@ -1,11 +1,11 @@
 #!/bin/sh
-# Prestium 2.1.1 (PRE-13 H1): start the local-only Firefox as the system user prestium-localweb.
+# Prestium 2.1.2 (PRE-13 H1): start the local-only Firefox as the system user prestium-localweb.
 #   prestium-localfox-start start LAUNCH-PAGE   the browser itself (service prestium-localfox)
 #   prestium-localfox-start open LAUNCH-PAGE    a new tab in the running browser (prestium-localfox-open-*)
 # Run only by the Wayland broker, as transient services (User=prestium-localweb, ProtectHome=yes,
 # PrivateTmp=yes; see "localweb" in /usr/local/sbin/prestium-wl-broker). LAUNCH-PAGE is the one-off
 # page the broker wrote in $HOME/launch, which forwards to the page (with The Lounge's token).
-# 2.1.1 (PRE-15): one browser, one profile, one window; every page opens as a tab of it. Firefox finds
+# 2.1.2 (PRE-15): one browser, one profile, one window; every page opens as a tab of it. Firefox finds
 # its running copy over D-Bus, on a bus of its own: a private dbus-daemon in the service's runtime
 # directory (/run/prestium-localfox, 0700, only this uid; no services to start, see
 # /usr/local/share/prestium-localfox/bus.conf). The session's bus stays out of reach (no AT-SPI: the

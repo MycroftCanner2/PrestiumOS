@@ -1,7 +1,7 @@
 #!/bin/sh
-# Prestium: i2pd web console in the local-only Firefox. 2.1.1 (PRE-15): through its filter
+# Prestium: i2pd web console in the local-only Firefox. 2.1.2 (PRE-15): through its filter
 # (prestium-i2pconsole-proxy, 127.0.0.1:7071), which removes this computer's address from the pages.
 # 2.0 r6: per-boot HTTP basic auth (password in /run/prestium/i2pd-console.pass).
-# 2.1.1 (PRE-13 H1): "user" can't read that file. 2.1.1 (PRE-15): only the filter's group may (0640
+# 2.1.2 (PRE-13 H1): "user" can't read that file. 2.1.2 (PRE-15): only the filter's group may (0640
 # root:prestium-i2pconsole); the filter signs in, so the browser never gets the password.
 exec /usr/local/bin/prestium-localfox console

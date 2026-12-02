@@ -7,10 +7,10 @@
 #   onion-grater         Tor control-port filter
 #   prestium-htp         Tor-only clock sync
 #   prestium-ptdns       (2.0) DoH look-ups for Tor's pluggable transports, via the I2P outproxy
-#   prestium-localweb    (2.1.1, PRE-13 H1) the local-only Firefox (i2pd console, I2P Torrents, The
+#   prestium-localweb    (2.1.2, PRE-13 H1) the local-only Firefox (i2pd console, I2P Torrents, The
 #                        Lounge); the Wayland broker starts it. The only uid the firewall lets reach
 #                        127.0.0.1:7071/7685/9000/9010. "user" is not in its group any more.
-#   prestium-i2pconsole  (2.1.1, PRE-15) the filtering proxy in front of the i2pd console
+#   prestium-i2pconsole  (2.1.2, PRE-15) the filtering proxy in front of the i2pd console
 #                        (prestium-i2pconsole-proxy, 127.0.0.1:7071): the only uid that may reach 7070
 #                        and read the console password; it removes this computer's address
 # groups: autologin, i2ptorrents, prestium-localweb
@@ -43,9 +43,9 @@ sysuser prestium-ptdns /nonexistent "Prestium DoH lookups for Tor bridges (via I
 sysuser prestium-vmcheck /nonexistent "Prestium VM network check"   # 2.1 (security audit): not root
 sysuser prestium-netstatus /nonexistent "Prestium panel network status"   # 2.1 (design batch): not root
 sysuser prestium-logs /nonexistent "Prestium readable logs (Tor, I2P, onion-grater)"   # 2.1: not root
-sysuser prestium-i2pconsole /nonexistent "Prestium i2pd console filter"   # 2.1.1 (PRE-15)
+sysuser prestium-i2pconsole /nonexistent "Prestium i2pd console filter"   # 2.1.2 (PRE-15)
 grp autologin; grp i2ptorrents; grp prestium-localweb
-# 2.1.1 (PRE-13 H1): its own system user, primary group prestium-localweb (sysuser's --user-group
+# 2.1.2 (PRE-13 H1): its own system user, primary group prestium-localweb (sysuser's --user-group
 # would clash with the group made just above). Home 0700: profiles and the broker's one-off pages.
 getent passwd prestium-localweb >/dev/null || useradd --system --gid prestium-localweb \
 	--home-dir /var/lib/prestium-localweb --no-create-home --shell /usr/sbin/nologin \
@@ -58,13 +58,13 @@ if ! getent passwd user >/dev/null; then
 	useradd --uid 1000 --gid 1000 --home-dir /home/user --no-create-home --shell /bin/bash user
 fi
 passwd -d user >/dev/null          # empty until the user sets a session password
-# 2.1.1 (PRE-13 H1): what the local-only Firefox saves: written by prestium-localweb, readable (not
+# 2.1.2 (PRE-13 H1): what the local-only Firefox saves: written by prestium-localweb, readable (not
 # writable) by "user" (setgid: new files get group user; the browser runs with umask 027)
 install -d -o prestium-localweb -g user -m 2750 /var/lib/prestium-localweb-downloads
 # 2.1 (security audit): not in group i2pd any more (nothing of i2pd's is group-readable to it:
 # /var/lib/i2pd is 0700)
 gpasswd -d user i2pd >/dev/null 2>&1 || true
-# 2.1.1 (PRE-13 H1): nor in prestium-localweb: with it, any program of the user could
+# 2.1.2 (PRE-13 H1): nor in prestium-localweb: with it, any program of the user could
 # "sg prestium-localweb" (no password: a member) and reach the i2pd console (the public address),
 # the torrent RPC and The Lounge. The local-only Firefox runs as the user prestium-localweb instead.
 gpasswd -d user prestium-localweb >/dev/null 2>&1 || true

@@ -34,7 +34,7 @@ cat "$R"/config/includes.chroot/etc/sysctl.d/* "$R"/config/includes.chroot/usr/l
 grep -q 'outerface ! lo mod owner uid-owner \$tor_uid proto udp ACCEPT;' "$R/config/includes.chroot/usr/local/sbin/prestium-tor-mode" \
   && ok "Snowflake UDP rule stays off loopback" || bad "Snowflake rule"
 if command -v ferm >/dev/null; then
-  # 2.1.1: rendered with the port getter, the Tor include and the named users replaced (they don't
+  # 2.1.2: rendered with the port getter, the Tor include and the named users replaced (they don't
   # exist outside Prestium); ferm reads the kernel's table list, so it needs root (sudo -n) here
   SUDO=; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && SUDO="sudo -n"; }
   if [ "$(id -u)" = 0 ] || [ -n "$SUDO" ]; then

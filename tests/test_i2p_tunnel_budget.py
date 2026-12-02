@@ -77,7 +77,7 @@ for name, kv in tun:
         check(q == (1, 1), "[%s] (%s): 1+1" % (name, kv.get("port")))
     if name.startswith("socks-outproxy"):
         # the udp section shares the tcp section's pool (same keys), which sets the length
-        # 2.1.1 (PRE-13 M2): the shipped hop setting (3, no variance), like the other tunnels
+        # 2.1.2 (PRE-13 M2): the shipped hop setting (3, no variance), like the other tunnels
         check(all(kv.get(d + ".length") == "3" and kv.get(d + ".lengthVariance") == "0" for d in ("inbound", "outbound")),
               "[%s]: 3 hops, no variance (the assistant's default)" % name)
 check(browser == (2, 2), "browser proxy 4444: 2+2 (%s)" % (browser,))

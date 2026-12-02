@@ -1,5 +1,5 @@
 #!/bin/bash
-# 2.1.1 (PRE-13 L6): ferm.conf, rendered and loaded in a private network namespace, decides who can reach
+# 2.1.2 (PRE-13 L6): ferm.conf, rendered and loaded in a private network namespace, decides who can reach
 # what. Two namespaces joined by a veth pair: "prestium" (the rules) and "net" (stand-in Internet at
 # 203.0.113.1 and 240.0.0.1, LAN at 10.99.0.1). Probes run as each uid (setpriv, no supplementary
 # groups unless given) and check:
@@ -137,7 +137,7 @@ NET="203.0.113.1:443"; LAN="10.99.0.1:443"; RES="240.0.0.1:443"
 row "user" $U_USER $U_USER "" "4444 4447 4450 9050 17600" "" "$NET $LAN $RES"
 row "user+group localweb (sg)" $U_USER $U_LW "$U_LW" "4444 4447 4450 9050 17600" "" "$NET $LAN"
 row "prestium-localweb" $U_LW $U_LW "" "7071 7685 9000 9010" "" "$NET $LAN"
-# 2.1.1 (PRE-15): the console only through its filter; only the filter's uid reaches the console itself
+# 2.1.2 (PRE-15): the console only through its filter; only the filter's uid reaches the console itself
 row "prestium-i2pconsole (console filter)" $U_CP $U_CP "" "7070" "" "$NET $LAN"
 row "user+group i2pconsole" $U_USER $U_CP "$U_CP" "4444 4447 4450 9050 17600" "" "$NET $LAN"
 row "i2pd" $U_I2PD $U_I2PD "" "4500" "$NET" "$LAN $RES"

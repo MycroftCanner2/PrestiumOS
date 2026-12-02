@@ -47,7 +47,7 @@ EOF
 t success 0 right
 t ferm-reload-fails 1 right
 t getter-mismatch 0 wrong
-# 2.1.1 (PRE-13 M1): "stop" (i2pd's ExecStopPost) removes the port and password files and reloads a
+# 2.1.2 (PRE-13 M1): "stop" (i2pd's ExecStopPost) removes the port and password files and reloads a
 # running ferm (never starts one, never during shutdown); a failed reload exits non-zero, files still gone
 s_t() {  # name system-state reload_rc expect_rc expect_reload
   local name=$1 st=$2 rrc=$3 erc=$4 erl=$5 T; T=$(mktemp -d)
