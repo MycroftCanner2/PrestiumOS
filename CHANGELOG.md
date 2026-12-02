@@ -285,6 +285,36 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   made by Gajim's own OMEMO storage and session manager; a round trip read back by Gajim's storage keeps
   the device ID, fingerprint and a contact's Verified trust; every refusal leaves the database
   unchanged) and new lines in `tests/test_apparmor_gajim_keys.sh`. Not yet tested on a booted ISO.
+- **Tor Monitor (Nyx) in Prestium's look.** Nyx has no option for a banner or a header of its own, so:
+  `prestium-nyx` prints a PRESTIUM banner (figlet "standard", blue) with a help line before Nyx starts
+  (for a second; Nyx then takes the screen) and again after it quits, only when its output is a
+  terminal (`NO_COLOR` drops the colour). Nyx gets Prestium's settings, `/usr/share/prestium/nyx/nyxrc`
+  (`-c`): graphs titled *Tor bandwidth*, *Tor connections*, *Tor's CPU and memory*, Prestium's log colours
+  (NOTICE cyan, INFO blue), a 9-row graph, `data_directory disabled` (no relay cache in `~/.nyx`),
+  `confirm_quit false`, `show_interpreter false` (onion-grater refuses most of what could be typed
+  there); no `write_logs_to`, no `password`. `prestium-nyx -c FILE` uses your own file instead. (Nyx
+  logs "Unused configuration entry: data_directory" when it starts: it reads that option later, when it
+  opens its cache, and keeps no cache on disk.) The menu entry and `prestium-nyx.desktop` open foot with
+  `/etc/xdg/foot/prestium-nyx.ini`: Prestium's palette for the eight colours Nyx draws with (surfaces
+  #161616, accent blue #3d8bff, live cyan #00ffff, states #6ee7a0 / #ffd166 / #ff9494; each 4.5:1 or
+  more on the background) and the title *Prestium · Tor Monitor (Nyx)*. New hook
+  `0475-prestium-nyx-wordmark.hook.chroot` patches Debian's `nyx/panel/header.py` (kept as
+  `header.py.debian` with `dpkg-divert`, like hook 0470) so the header panel is one row taller and row
+  0 reads " PRESTIUM " (reverse bold blue) and "Tor Monitor - control port filtered by onion-grater";
+  Nyx's own header rows are drawn unchanged below it. The build fails unless nyx is 2.1.0-3,
+  `header.py.debian` matches dpkg's md5sums and each patched block appears exactly once; the patched
+  file is root-owned 0644 under `/usr` and byte-compiled. The added code is display only: it asks Tor
+  nothing, and onion-grater's `nyx` profile, its allowlists, NyxScrub and how it identifies Nyx
+  (`python3 /usr/bin/nyx`, still a child of the launcher with `PYTHONNOUSERSITE=1`) are unchanged.
+  Tests: `tests/test_nyx_prestium.py` (the banner on a pty and not on a pipe; the nyxrc's keys; foot's
+  colours from the palette and their contrast; the hook on a stand-in `header.py`, idempotent, and
+  failing when a block differs or appears twice; with Debian's Nyx, here the image's 2.1.0-3 through
+  `PRESTIUM_NYX_SRC`: every header row Nyx drew is drawn unchanged one row lower and drawing asks Tor
+  nothing, and Nyx itself run in a terminal against onion-grater's filter code and a stand-in Tor sends
+  Tor the same commands with and without the patch, shows the wordmark and the nyxrc's graph title,
+  four pages, and leaves no `~/.nyx`); `tests/test_onion_grater_refusal.py` now expects
+  `/usr/bin/nyx -c /usr/share/prestium/nyx/nyxrc "$@"`. Not yet tested on a booted ISO (Nyx against the
+  real Tor, and how foot draws the banner and the wordmark).
 
 ### Build
 - **Version 2.1.2.** Hook 0400 (os-release `VERSION_ID`, `/etc/issue`, the boot menu labels, here

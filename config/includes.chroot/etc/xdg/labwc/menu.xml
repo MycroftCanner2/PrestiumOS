@@ -127,7 +127,7 @@
       <action name="Execute" command="prestium-run /usr/local/bin/prestium-browser-updater" />
     </item>
     <item label="Tor Monitor (Nyx)" icon="utilities-system-monitor">
-      <action name="Execute" command="prestium-run foot --title='Tor Monitor (Nyx)' --app-id=prestium-nyx prestium-nyx -s /run/onion-grater/control" />
+      <action name="Execute" command="prestium-run foot --config=/etc/xdg/foot/prestium-nyx.ini --title='Prestium · Tor Monitor (Nyx)' --app-id=prestium-nyx prestium-nyx -s /run/onion-grater/control" />
     </item>
     <item label="Network Logs…" icon="utilities-log-viewer">
       <action name="Execute" command="prestium-run /usr/local/bin/prestium-logs-view" />
