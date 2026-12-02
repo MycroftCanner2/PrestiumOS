@@ -9,7 +9,7 @@
 # AA_SYSTEM_DIR: Debian's /etc/apparmor.d (default). Needs apparmor_parser (PATH may need /usr/sbin).
 set -u; R=$(cd "$(dirname "$0")/.." && pwd); A=$R/config/includes.chroot/etc/apparmor.d; fail=0
 command -v apparmor_parser >/dev/null || PATH=$PATH:/usr/sbin
-command -v apparmor_parser >/dev/null || { echo "SKIP apparmor_parser missing"; exit 0; }
+command -v apparmor_parser >/dev/null || { echo "SKIP apparmor_parser missing"; exit 77; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 cp -r "${AA_SYSTEM_DIR:-/etc/apparmor.d}"/. "$W"/ 2>/dev/null; rm -f "$W/loupe" "$W/usr.bin.evince"; cp -r "$A"/. "$W"/
 run() { # profile file, then check lines on stdin

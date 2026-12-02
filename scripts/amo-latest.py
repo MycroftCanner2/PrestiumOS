@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -I
 """Prestium 2.1: fetch the newest release of an add-on from addons.mozilla.org and verify it.
 
-    amo-latest.py fetch OUT.xpi          newest uBlock Origin from the AMO API, verified, written to OUT.xpi
+    amo-latest.py fetch OUT.xpi [--version V] [--min M]
+                                         newest uBlock Origin from the AMO API (or exactly version V),
+                                         verified, no older than M, written to OUT.xpi
     amo-latest.py verify XPI SHA256 VER  re-verify a downloaded or staged copy (the same checks, no network)
     amo-latest.py minver XPI APP_VERSION [APP_VERSION ...]   the add-on supports every given Firefox version
 
@@ -19,6 +21,10 @@ build stops; there is no fallback to an older copy:
      other file in the archive with a matching SHA-256 (nothing unlisted, nothing missing, no path tricks).
      META-INF/cose.sig (Mozilla's COSE signature) must be present too; it is covered by manifest.mf.
   4. manifest.json: browser_specific_settings.gecko.id is the add-on id, version is the API's version.
+2.1.2 (review 2, M4): --version V takes that release instead of the newest (the add-on's own API answer
+still names the guid; the file comes from .../versions/V/, which must say version V, listed channel), and
+--min M refuses anything older than M (no downgrade to an older release that is still validly signed).
+Both are set by fetch-thirdparty.sh from thirdparty/versions.sh (UBLOCK_VERSION, UBLOCK_MIN_VERSION).
 """
 import base64, hashlib, json, os, re, subprocess, sys, tempfile, zipfile
 
@@ -48,22 +54,32 @@ def curl(url, out, maxsize=None):
         raise Bad("cannot download %s (curl exit %d)" % (url, r.returncode))
 
 
-def api(tmp):
+def api(tmp, want=None):
     p = os.path.join(tmp, "api.json")
     curl(API, p, 1 << 20)
     try:
         d = json.load(open(p))
         v = d["current_version"]
+        if want is not None:
+            if not VERSION.fullmatch(want):
+                raise Bad("bad version %r asked for" % (want,))
+            q = os.path.join(tmp, "version.json")
+            curl(API + "versions/%s/" % want, q, 1 << 20)
+            v = json.load(open(q))
+            if v.get("channel") != "listed":
+                raise Bad("uBlock Origin %s is not a listed release on AMO (%r)" % (want, v.get("channel")))
         f = v["file"]
         ver, url, h, size, status = v["version"], f["url"], f["hash"], f["size"], f["status"]
-    except (ValueError, KeyError, TypeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
         raise Bad("the AMO API answer is not usable (%s)" % e)
     if d.get("guid") != GUID:
         raise Bad("the AMO API names add-on %r, not %s" % (d.get("guid"), GUID))
     if not (isinstance(ver, str) and VERSION.fullmatch(ver)):
         raise Bad("the AMO API gave a bad version %r" % (ver,))
+    if want is not None and ver != want:
+        raise Bad("the AMO API gave version %s, not the pinned %s" % (ver, want))
     if status != "public":
-        raise Bad("the newest file on AMO is not public (%r)" % (status,))
+        raise Bad("the %s file on AMO is not public (%r)" % ("pinned" if want else "newest", status))
     if not (isinstance(url, str) and FILE_URL.fullmatch(url)):
         raise Bad("the AMO API gave an unexpected download URL %r" % (url,))
     m = re.fullmatch(r"sha256:([0-9a-f]{64})", h if isinstance(h, str) else "")
@@ -209,10 +225,20 @@ def supports(gecko, app):
 
 
 def main(a):
-    if len(a) == 2 and a[0] == "fetch":
-        out = a[1]
+    if len(a) in (2, 4, 6) and a[0] == "fetch":
+        out, opt = a[1], dict(zip(a[2::2], a[3::2]))
+        if set(opt) - {"--version", "--min"} or len(opt) != (len(a) - 2) // 2:
+            print(__doc__, file=sys.stderr)
+            return 2
+        want, floor = opt.get("--version"), opt.get("--min")
+        if floor is not None and not VERSION.fullmatch(floor):
+            raise Bad("bad minimum version %r" % (floor,))
+        if want is not None and floor is not None and vkey(want) < vkey(floor):
+            raise Bad("the pinned version %s is older than the minimum %s" % (want, floor))
         with tempfile.TemporaryDirectory() as tmp:
-            ver, url, sha, size = api(tmp)
+            ver, url, sha, size = api(tmp, want)
+            if floor is not None and vkey(ver) < vkey(floor):
+                raise Bad("AMO's newest release is %s, older than the minimum %s (refusing a downgrade)" % (ver, floor))
             p = os.path.join(tmp, "a.xpi")
             curl(url, p, size + 1)
             if os.path.getsize(p) != size:

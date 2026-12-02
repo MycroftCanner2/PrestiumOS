@@ -5,7 +5,7 @@
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)
 . "$R/scripts/sigcheck.sh"
-command -v gpg >/dev/null || { echo "SKIP gpg missing"; exit 0; }
+command -v gpg >/dev/null || { echo "SKIP gpg missing"; exit 77; }
 V=checkv; command -v gpgv >/dev/null || { echo "SKIP gpgv missing (gpgv cases)"; V=; }
 export GNUPGHOME=$(mktemp -d); W=$(mktemp -d); trap 'gpgconf --kill all >/dev/null 2>&1; rm -rf "$GNUPGHOME" "$W"' EXIT
 fail=0

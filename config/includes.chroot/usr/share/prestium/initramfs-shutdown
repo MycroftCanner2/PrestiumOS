@@ -11,10 +11,13 @@ ACTION="${1:-poweroff}"
 mkdir -p /proc /sys /dev
 mount -t proc proc /proc 2>/dev/null
 echo "prestium: wiping session memory before $ACTION" > /dev/kmsg 2>/dev/null
+# 2.1.2 (review 2, L7): report what really happened ("done" only when every step worked)
+left=""
 for d in /oldroot/run/live/overlay/rw /oldroot/run/live/overlay/work \
          /oldroot/tmp /oldroot/var/tmp /oldroot/dev/shm; do
   [ -d "$d" ] || continue
   rm -rf "$d"/* "$d"/.[!.]* "$d"/..?* 2>/dev/null
+  [ -z "$(ls -A "$d" 2>/dev/null)" ] || left="$left $d"
 done
 # detach the old root and everything below it (tmpfs pages are freed once unused)
 grep ' /oldroot' /proc/mounts | cut -d' ' -f2 | sort -r | while read -r m; do
@@ -22,7 +25,12 @@ grep ' /oldroot' /proc/mounts | cut -d' ' -f2 | sort -r | while read -r m; do
 done
 umount -l /oldroot 2>/dev/null
 sync
-echo "prestium: memory wipe done" > /dev/kmsg 2>/dev/null
+if grep -q ' /oldroot' /proc/mounts 2>/dev/null; then left="$left (old root still mounted)"; fi
+if [ -z "$left" ]; then
+  echo "prestium: memory wipe done" > /dev/kmsg 2>/dev/null
+else
+  echo "prestium: memory wipe INCOMPLETE, not emptied:$left" > /dev/kmsg 2>/dev/null
+fi
 case "$ACTION" in
   reboot|kexec) reboot -f ;;
   halt) halt -f ;;

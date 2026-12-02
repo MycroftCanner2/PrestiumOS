@@ -9,12 +9,23 @@
 #      (test_wayland_broker.sh, test_wayland_session.sh, test_browser_sandbox.sh,
 #      test_onion_grater_identity.py, test_onion_grater_peer_uid.py): those run on a Prestium build
 #      machine or the live system.
+# 2.1.2 (review 2, M3): skips are reported apart from passes. A test that skips itself exits 77
+# (or exits 0 having printed only SKIP lines); one that ran but skipped some checks prints "SKIP ..."
+# lines and is listed as "OK ... (N checks skipped)". The summary counts each kind.
+#   REQUIRE_NO_SKIP=1          any skip (a live-only test, a skipped test or check) fails the run
+#   PRESTIUM_MUST_RUN="a b"    these tests (file names) must run with nothing skipped
+# The default (neither set) passes with skips, so it stays usable on a box without a live session.
 set -u
 # 2.1 (UI pass): tests import tools from config/includes.chroot; without this Python leaves __pycache__
 # there, and live-build would copy it into the image
 export PYTHONDONTWRITEBYTECODE=1
 R=$(cd "$(dirname "$0")/.." && pwd); cd "$R" || exit 1
 fail=0; step(){ echo; echo "== $*"; }
+REQUIRE_NO_SKIP=${REQUIRE_NO_SKIP:-0}; MUST_RUN=" ${PRESTIUM_MUST_RUN:-} "
+n_ok=0; n_part=0; n_skip=0; n_fail=0
+skipped(){ # $1 test file name, $2 what: a skip that REQUIRE_NO_SKIP / PRESTIUM_MUST_RUN turn into a failure
+  if [ "$REQUIRE_NO_SKIP" = 1 ]; then echo "FAIL $1: $2 (REQUIRE_NO_SKIP=1)"; fail=1
+  else case $MUST_RUN in *" $1 "*) echo "FAIL $1: $2 (in PRESTIUM_MUST_RUN)"; fail=1;; esac; fi; }
 LIVE_ONLY="test_wayland_broker.sh test_wayland_session.sh test_browser_sandbox.sh test_onion_grater_identity.py test_onion_grater_peer_uid.py"
 
 step "shellcheck (errors)"
@@ -57,20 +68,29 @@ if command -v systemd-analyze >/dev/null; then
   for f in "$D"/prestium-*.service "$D"/thelounge.service "$D"/thelounge-tor.service; do
     u=$(basename "$f" .service); s=$(score "$u")
     if [ -z "$s" ]; then
-      if [ "$(id -u)" = 0 ]; then echo "FAIL $u: could not be scored"; fail=1; else echo "SKIP $u: n/a (needs root or user namespaces)"; fi
+      if [ "$(id -u)" = 0 ]; then echo "FAIL $u: could not be scored"; fail=1; else echo "SKIP $u: n/a (needs root or user namespaces)"; skipped "$u" "not scored"; fi
       continue; fi
     max=5.0; for c in $CEIL; do [ "${c%%=*}" = "$u" ] && max=${c#*=}; done
     if awk -v s="$s" -v m="$max" 'BEGIN{exit !(s > m)}'; then echo "FAIL $u: $s (above $max)"; fail=1; else echo "OK   $u: $s (max $max)"; fi
   done
-else echo "SKIP systemd-analyze missing"; fi
+else echo "SKIP systemd-analyze missing"; skipped systemd-analyze "missing"; fi
 
 step "tests"
 for t in tests/test_*.sh tests/test_*.py; do
   n=$(basename "$t")
-  case " $LIVE_ONLY " in *" $n "*) echo "SKIP $n (needs a live session)"; continue;; esac
+  case " $LIVE_ONLY " in *" $n "*) echo "SKIP $n (needs a live session)"; n_skip=$((n_skip+1)); skipped "$n" "live-only"; continue;; esac
   case $t in *.py) cmd=(python3 "$t");; *) cmd=(bash "$t");; esac
-  if out=$(timeout 900 "${cmd[@]}" 2>&1); then echo "OK   $n"
-  else echo "FAIL $n"; printf '%s\n' "$out" | grep -E '^(FAIL|ERROR|E:|not ok)|Error' | head -20 | sed 's/^/     /'; fail=1; fi
+  out=$(timeout 900 "${cmd[@]}" 2>&1); rc=$?
+  sk=$(printf '%s\n' "$out" | grep -c '^SKIP')
+  if [ $rc = 77 ] || { [ $rc = 0 ] && [ "$sk" -gt 0 ] && ! printf '%s\n' "$out" | grep -qiE '^(OK|ok)( |:|$)'; }; then
+    echo "SKIP $n ($(printf '%s\n' "$out" | grep -m1 '^SKIP' | cut -c6- || true))"; n_skip=$((n_skip+1)); skipped "$n" "skipped itself"
+  elif [ $rc = 0 ] && [ "$sk" -gt 0 ]; then
+    echo "OK   $n ($sk checks skipped)"; printf '%s\n' "$out" | grep '^SKIP' | head -5 | sed 's/^/     /'
+    n_part=$((n_part+1)); skipped "$n" "$sk checks skipped"
+  elif [ $rc = 0 ]; then echo "OK   $n"; n_ok=$((n_ok+1))
+  else echo "FAIL $n"; printf '%s\n' "$out" | grep -E '^(FAIL|ERROR|E:|not ok)|Error' | head -20 | sed 's/^/     /'; fail=1; n_fail=$((n_fail+1)); fi
 done
+for m in $MUST_RUN; do [ -f "tests/$m" ] || { echo "FAIL $m (in PRESTIUM_MUST_RUN): no such test"; fail=1; }; done
+echo; echo "tests: $n_ok ran fully, $n_part ran with checks skipped, $n_skip skipped, $n_fail failed"
 echo; [ $fail = 0 ] && echo "ci: OK" || echo "ci: FAILED"
 exit $fail

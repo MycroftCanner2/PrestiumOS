@@ -9,6 +9,25 @@
 // confined apps (Claws Mail, Gajim, the browsers, ...) can't reach udisks at all: the
 // system bus is denied in their AppArmor profiles (prestium-no-admin). What such an image can reach is
 // limited instead: rarely used filesystem drivers are not loadable (etc/modprobe.d/prestium-blacklist.conf).
+// 2.1.2 (review 2, M5): what the kernel is asked to parse is limited instead, for every mount through udisks
+// (a USB stick, a VeraCrypt volume, a loop-mounted image, any program of "user"): only the filesystems
+// people carry data on. udisks passes the filesystem type it found (blkid) as the "id.type" detail.
+// Refused here (before Debian's own allow_active=yes for removable media): btrfs, xfs, f2fs, hfsplus,
+// squashfs, nilfs2 and every other type, so their large kernel parsers can't be reached with a crafted
+// image. VeraCrypt volumes formatted FAT, exFAT, NTFS or ext2/3/4 (VeraCrypt's usual choices) still
+// mount; a Btrfs- or XFS-formatted one does not (add its type below to allow it).
+var prestiumMountTypes = ["vfat", "exfat", "ntfs", "ntfs3", "ext2", "ext3", "ext4", "iso9660", "udf"];
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.udisks2.filesystem-mount" ||
+        action.id == "org.freedesktop.udisks2.filesystem-mount-system" ||
+        action.id == "org.freedesktop.udisks2.filesystem-mount-other-seat") {
+        var t = action.lookup("id.type");
+        if (t !== undefined && t !== null && prestiumMountTypes.indexOf(String(t)) < 0) {
+            return polkit.Result.NO;
+        }
+    }
+    return polkit.Result.NOT_HANDLED;
+});
 polkit.addRule(function(action, subject) {
     if ((action.id == "org.freedesktop.udisks2.encrypted-unlock-system" ||
          action.id == "org.freedesktop.udisks2.filesystem-mount-system" ||

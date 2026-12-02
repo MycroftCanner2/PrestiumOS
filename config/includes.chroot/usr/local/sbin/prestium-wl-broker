@@ -169,6 +169,26 @@ def wstring(s):
     b = s.encode() + b"\0"
     return struct.pack("=I", len(b)) + b + b"\0" * (-len(b) % 4)
 
+
+def lock_socket(path):
+    """chown root:root, chmod 0600 the socket at path itself, never what a link there points to
+    (2.1.2, review 2, L6). Raises RuntimeError if path is not a socket, or changed meanwhile."""
+    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISSOCK(st.st_mode):
+            raise RuntimeError("%s is not a socket" % path)
+        via = "/proc/self/fd/%d" % fd
+        os.chown(via, 0, 0)
+        os.chmod(via, 0o600)
+        st = os.fstat(fd)
+        now = os.lstat(path)
+        if (st.st_uid != 0 or stat.S_IMODE(st.st_mode) & 0o077
+                or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino)):
+            raise RuntimeError("could not lock %s" % path)
+    finally:
+        os.close(fd)
+
 class WlConn:
     def __init__(self, sock):
         self.s = sock; self.buf = b""; self.next_id = 2
@@ -367,12 +387,10 @@ class Session:
             self.stop_locked()
             s, pid = self.connect_full()
             self.labwc, self.labwc_start = pid, proc_start(pid)
-            # 1. lock the full socket: root-owned, 0600 (lchown: never follow a link)
-            os.lchown(self.full, 0, 0)
-            os.chmod(self.full, 0o600)
-            st = os.lstat(self.full)
-            if st.st_uid != 0 or stat.S_IMODE(st.st_mode) & 0o077:
-                raise RuntimeError("could not lock %s" % self.full)
+            # 1. lock the full socket: root-owned, 0600. 2.1.2 (review 2, L6): through an O_PATH|O_NOFOLLOW
+            # descriptor, so a name swapped for a link in between can't redirect the chmod (os.chmod
+            # follows links; fchmod refuses O_PATH descriptors, /proc/self/fd/N reaches the same inode)
+            lock_socket(self.full)
             # 2. the restricted socket, in a root-owned directory
             os.makedirs(BASE, mode=0o755, exist_ok=True)
             os.makedirs(self.dir, mode=0o755, exist_ok=True)

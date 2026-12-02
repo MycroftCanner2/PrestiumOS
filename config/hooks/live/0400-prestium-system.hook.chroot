@@ -18,6 +18,9 @@ done < "$B/systemd-wants.txt"
 find /etc/systemd/system /etc/systemd/user -type d -name '*.wants' -empty -delete 2>/dev/null || true
 ln -sfn /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 ln -sfn /usr/lib/systemd/system/wpa_supplicant.service /etc/systemd/system/dbus-fi.w1.wpa_supplicant1.service
+# 2.1.2 (review 2, L10): ModemManager is no longer started at boot (not in systemd-wants.txt); this D-Bus
+# alias stays, so NetworkManager still starts it when it looks for mobile-broadband modems.
+# ifupdown-wait-online is not enabled either: ifupdown manages no interface here (NetworkManager does).
 ln -sfn /usr/lib/systemd/system/ModemManager.service /etc/systemd/system/dbus-org.freedesktop.ModemManager1.service
 ln -sfn /usr/lib/systemd/system/NetworkManager-dispatcher.service /etc/systemd/system/dbus-org.freedesktop.nm-dispatcher.service
 systemctl set-default graphical.target
@@ -97,12 +100,26 @@ install -d -m 0755 -o root -g root /var/lib/prestium/browser-updates
 systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1 || true
 # 2.0 r10: the panel (waybar) shows the volume; no tray volume icon
 rm -f /etc/xdg/autostart/volumeicon.desktop /etc/xdg/autostart/pasystray.desktop
+# 2.1.2 (review 2, L8): purge only what is installed, and check that it is gone (was "|| true", which
+# also hid a failed purge). Not installed (or never in the archive) is fine.
+purge_gone(){
+	inst=""
+	for p in "$@"; do
+		case "$(dpkg-query -W -f '${Status}' "$p" 2>/dev/null || true)" in *" not-installed"|"") ;; *) inst="$inst $p";; esac
+	done
+	# shellcheck disable=SC2086
+	[ -z "$inst" ] || apt-get purge -y $inst || { echo "E: apt-get purge$inst failed"; exit 1; }
+	for p in "$@"; do
+		st=$(dpkg-query -W -f '${Status}' "$p" 2>/dev/null || true)
+		case "$st" in *" not-installed"|"") ;; *) echo "E: $p is still present after the purge ($st)"; exit 1;; esac
+	done
+}
 # 2.0: arandr is replaced by xfce4-display-settings (hotplug, HiDPI scale)
-apt-get purge -y arandr || true
+purge_gone arandr
 # 2.0: the Orca screen reader did not work and is removed with its speech stack (nothing else
 # depends on it; Onboard stays). Purged here too because a resumed build keeps the installed chroot.
-apt-get purge -y orca speech-dispatcher speech-dispatcher-espeak-ng espeak-ng python3-speechd || true
-apt-get autoremove --purge -y || true
+purge_gone orca speech-dispatcher speech-dispatcher-espeak-ng espeak-ng python3-speechd
+apt-get autoremove --purge -y || { echo "E: apt-get autoremove failed"; exit 1; }
 
 ## 2.1 (security audit): the image's build time (UTC, seconds): the lower bound for setting the clock
 ## by hand (prestium-set-clock) and the image date shown on the desktop

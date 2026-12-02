@@ -258,7 +258,9 @@ security and new features.
   view of the Tor, I2P and control-port filter logs of that boot.
 - **Apps:** besides the above, OnionShare, KeePassXC, Kleopatra, LibreOffice, Evince (Document Viewer,
   the default for PDF, PostScript, DjVu, XPS and comic books), Audacity, VLC, Loupe, Metadata Cleaner, Feather (Monero, on I2P) and *Unlock Encrypted Volume* for LUKS, VeraCrypt,
-  TrueCrypt and BitLocker volumes and file containers, without root.
+  TrueCrypt and BitLocker volumes and file containers, without root. *(2.1.2)* Drives, volumes and
+  images mount only with FAT, exFAT, NTFS, ext2/3/4, ISO 9660 or UDF filesystems; Btrfs, XFS and other
+  types are refused (their kernel code is a large attack surface for a crafted image).
 - **Only its own boot settings:** Prestium refuses to start, and restarts the computer, when the
   kernel command line isn't exactly the one in its boot menu. The initramfs checks first, then a
   service runs before AppArmor loads. GRUB loads only this stick's own boot files.

@@ -24,6 +24,15 @@ for k in ProtectSystem=yes 'RestrictAddressFamilies=AF_UNIX AF_NETLINK' Restrict
 grep -qx 'ProtectSystem=strict' "$U/prestium-wl-broker.service" && bad "wl-broker: strict would block chpasswd and screenshots" || ok "wl-broker: /etc and home stay writable"
 B=$R/config/includes.chroot/usr/local/sbin/prestium-wl-broker
 grep -q 'not UID_MIN <= uid <= UID_MAX' "$B" && grep -q '^UID_MIN, UID_MAX = 1000, 60000' "$B" && ok "wl-broker: refuses system uids" || bad "wl-broker uid range"
+# 2.1.2 (review 2, M1): i2pd sees no home but Torrents; i2pd and both The Lounge units get a seccomp filter
+I=$U/i2pd.service.d
+grep -qx 'ProtectHome=tmpfs' "$I/10-hardening.conf" && ! grep -q '^ProtectHome=read-only' "$I"/*.conf && ok "i2pd: ProtectHome=tmpfs" || bad "i2pd: ProtectHome not tmpfs"
+grep -qx 'BindPaths=-/home/user/Torrents' "$I/zz-torrents.conf" && ok "i2pd: only Torrents bound into the empty /home" || bad "i2pd: no Torrents bind"
+grep -h '^\(ReadWritePaths\|BindPaths\|BindReadOnlyPaths\)=' "$I"/*.conf | tr ' ' '\n' | grep '/home' | grep -vx -- '\(BindPaths=\)\?-/home/user/Torrents' | grep -q . && bad "i2pd: another /home path is exposed" || ok "i2pd: no other /home path"
+grep -qx 'ReadWritePaths=/var/lib/i2pd /run/i2pd' "$I/10-hardening.conf" && ok "i2pd: data dir /var/lib/i2pd stays writable" || bad "i2pd: data dir not writable"
+for f in i2pd.service.d/10-hardening.conf thelounge.service thelounge-tor.service; do
+  for k in SystemCallFilter=@system-service SystemCallFilter=~@privileged SystemCallErrorNumber=EPERM; do
+    grep -qx -- "$k" "$U/$f" && ok "$f: $k" || bad "$f: no $k"; done; done
 if command -v systemd-analyze >/dev/null; then
   for u in prestium-wl-broker prestium-mac-guard prestium-onion-grater prestium-vm-netcheck thelounge thelounge-tor prestium-timesync prestium-clockfix prestium-usb-watchdog; do
     systemd-analyze security --offline=yes "$U/$u.service" 2>/dev/null | tail -n 1 | sed "s/^/INFO $u: /"; done

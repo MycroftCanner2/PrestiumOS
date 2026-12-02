@@ -1,2 +1,3 @@
 # 2.1: prestium-tunnel-hops now goes through prestium-i2p-mode (sudoers.d/prestium-i2p-mode)
-user ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/sbin/poweroff, /usr/sbin/reboot, /usr/bin/systemctl restart i2pd
+# 2.1.2 (review 2, L13): no "systemctl restart i2pd" any more (unused; polkit no longer grants it either)
+user ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot, /usr/sbin/poweroff, /usr/sbin/reboot

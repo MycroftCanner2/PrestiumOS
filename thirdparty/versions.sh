@@ -9,6 +9,8 @@
 # 2.1: Tor Browser and Feather are the newest signed releases unless pinned (below).
 # 2.1: uBlock Origin is not pinned here either: every build takes the newest Mozilla-signed release
 # from addons.mozilla.org (scripts/amo-latest.py; Mozilla's AMO root in thirdparty/keys/mozilla-amo-root.pem).
+# 2.1.2 (review 2, M4): unless UBLOCK_VERSION pins one (with UBLOCK_SHA256), and never older than
+# UBLOCK_MIN_VERSION. PRESTIUM_REQUIRE_PINS=1 (release builds) refuses "latest" for all three.
 
 # 2.1: Tor Browser is the newest release at build time (scripts/tb-latest.sh asks the Tor Project's update
 # service for the version; the tarball must carry a valid signature by TB_KEY and be no older than
@@ -91,3 +93,10 @@ TR_RUEN_VERSION=2.1
 TR_RUEN_MODEL_SHA256=aa0efa194b3dbd2da129ba0b8db8ef139126cb0914e57072f62061294746f1e2
 TR_RUEN_LEX_SHA256=c944e753f298bbdf6506388de7257fb48cbd12c83e2807e2c284fc323771895b
 TR_RUEN_VOCAB_SHA256=de8af5f87e231ee4016cec4bb482e6b584cb1ca34dcb624fc7b8398f25bb35df
+
+# 2.1.2 (review 2, M4): uBlock Origin (see above). To pin: UBLOCK_VERSION=<v> and UBLOCK_SHA256=<sha of the .xpi>,
+# or PRESTIUM_UBLOCK_VERSION / PRESTIUM_UBLOCK_SHA256 (--repin prints the SHA-256). Either way the AMO API,
+# Mozilla's signature and the floor are checked (scripts/amo-latest.py).
+UBLOCK_VERSION=${PRESTIUM_UBLOCK_VERSION:-latest}
+UBLOCK_SHA256=${PRESTIUM_UBLOCK_SHA256:-}
+UBLOCK_MIN_VERSION=1.77.4                                # never ship anything older (raise it, never lower it)
