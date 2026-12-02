@@ -57,7 +57,7 @@ lb config noauto \
 	--iso-application "Prestium" \
 	--iso-publisher "Prestium" \
 	--iso-preparer "Prestium live-build" \
-	--image-name Prestium-2.1.1 \
+	--image-name Prestium-2.1.2 \
 	--bootappend-live "$APPEND" \
 	--bootappend-live-failsafe "$APPEND nomodeset" \
 	--cache-packages true \

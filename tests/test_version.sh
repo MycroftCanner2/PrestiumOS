@@ -12,7 +12,17 @@ grep -qx "OUT=$N-amd64.iso" "$R/build.sh" && ok "build.sh writes $N-amd64.iso" |
 grep -qF "\`$N-amd64.iso\`" "$R/BUILDING.md" && ok "BUILDING.md names $N-amd64.iso" || bad "BUILDING.md output name"
 grep -qF "*Prestium $V" "$R/README.md" && grep -qF "Prestium **$V**" "$R/README.md" && ok "README: status and boot entry say $V" || bad "README version"
 h=$(grep -m1 -E '^## [0-9]' "$R/CHANGELOG.md")
-[[ $h == "## $V:"* ]] && ok "CHANGELOG: newest release section is $V" || bad "CHANGELOG newest section: $h"
+[[ $h == "## $V:"* ]] && ok "CHANGELOG: newest version section is $V" || bad "CHANGELOG newest section: $h"
 [ "$(grep -c -E "^## ${V}[: ]" "$R/CHANGELOG.md")" = 1 ] && ok "CHANGELOG: one $V section" || bad "CHANGELOG: $V sections"
 grep -q '^## Unreleased' "$R/CHANGELOG.md" && bad "CHANGELOG still has an Unreleased section" || ok "CHANGELOG: no Unreleased section left"
+# 2.1.2: a version that isn't released yet says so and has no torrent; every torrent the README links exists
+if [[ $h == *"(unreleased)" ]]; then
+  ls "$R"/Prestium-"$V"-*iso.torrent >/dev/null 2>&1 && bad "CHANGELOG: $V is unreleased but a $V torrent exists" || ok "CHANGELOG: $V unreleased, no $V torrent"
+  grep -qF "Prestium $V*, which is **not released**" "$R/README.md" && ok "README: $V is not released (source only)" || bad "README doesn't say $V is unreleased"
+else
+  [[ $h =~ \([0-9]{4}-[0-9]{2}-[0-9]{2}\)$ ]] && ok "CHANGELOG: $V section dated" || bad "CHANGELOG: $V section neither dated nor unreleased: $h"
+fi
+for t in $(grep -oE '\(Prestium-[0-9.]+[A-Za-z0-9_-]*\.iso\.torrent\)' "$R/README.md" | tr -d '()' | sort -u); do
+  [ -f "$R/$t" ] && ok "README links $t, which exists" || bad "README links $t, which is missing"
+done
 exit $fail

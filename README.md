@@ -6,14 +6,19 @@ PrestiumOS is a privacy-focused live operating system for USB sticks, with Tor a
 is built with Debian's **live-build** on Debian 13 "trixie" (amd64), with broad hardware
 support: the current Debian release, kernel line and firmware set, with Secure Boot through shim and GRUB.
 
-**Status:** Prestium **2.1.1** is the current release: Prestium **2.1** with the fixes of the November
-2026 security review and the changes listed in the [CHANGELOG](CHANGELOG.md). Prestium 2.1 builds on
-**Prestium 2.0**, a full modernization of the 2023 Prestium build, with tighter security and new
-features.
+**Status:** the current release is Prestium **2.1.1** (2026-11-25): Prestium **2.1** with the fixes of
+the November 2026 security review and the changes listed in the [CHANGELOG](CHANGELOG.md). This source
+tree is *Prestium 2.1.2*, which is **not released**: there is no 2.1.2 ISO or torrent yet, only this
+source, which you can build yourself. Prestium **2.1.2** adds the fixes of the December 2026 audit of the
+firewall and of real-IP leaks (F-17 to F-27) and the OMEMO backup; this README describes the source
+tree, and what is new in 2.1.2 is marked *(2.1.2)* (the CHANGELOG's 2.1.2 section lists all of it).
+Prestium 2.1 builds on **Prestium 2.0**, a full modernization of the 2023 Prestium build, with tighter
+security and new features.
 
-- **Download:** the 2.1.1 ISO through [`Prestium-2.1.1-amd64.iso.torrent`](Prestium-2.1.1-amd64.iso.torrent),
-  or build it yourself with [BUILDING.md](BUILDING.md) (`sudo ./build.sh`). Check it as
-  [Verify a download](#verify-a-download) says before you write it to a USB stick.
+- **Download:** the 2.1.1 release ISO through
+  [`Prestium-2.1.1-amd64.iso.torrent`](Prestium-2.1.1-amd64.iso.torrent) (it doesn't have the 2.1.2
+  changes), or build 2.1.2 yourself from this source with [BUILDING.md](BUILDING.md) (`sudo ./build.sh`).
+  Check a download as [Verify a download](#verify-a-download) says before you write it to a USB stick.
 - **What changed:** [CHANGELOG.md](CHANGELOG.md)
 
 ## Highlights
@@ -67,15 +72,21 @@ features.
   onto them with the file manager.
 - **Network privacy:** MAC address spoofing with a guard against leaks of the real address,
   default-deny firewall that stays closed when stopped (and fails loudly if it can't close at boot;
-  until it has loaded, only root may use loopback), no system DNS, IPv6 off (NetworkManager
-  connections are kept on `ipv6.method=disabled`, and connection sharing is refused), no LAN access.
-  Tor and i2pd can't reach Prestium's local services; i2pd can't reach private, link-local, multicast
-  or reserved addresses, Tor no multicast or reserved ones (bridges on your LAN still work). Your
-  programs can't reach the I2P console, the torrent client or The Lounge either: only the local-only
-  Firefox can, which runs as its own system user (`prestium-localweb`), started for you by the desktop.
-  It opens Prestium's pages as tabs of one window, with the desktop's theme (dark mode too) and The
-  Lounge's notifications; files it saves land in `~/Downloads` (the desktop moves them there from the
-  browser's own folder), and its file picker is a dialog of the desktop's: only the file you choose
+  *(2.1.2)* until it has loaded, only root may use loopback), no system DNS, IPv6 off (*(2.1.2)*
+  NetworkManager connections are kept on `ipv6.method=disabled`, and connection sharing is refused), no
+  LAN access. Tor and i2pd can't reach Prestium's local services; *(2.1.2)* i2pd can't reach private,
+  link-local, multicast or reserved addresses, Tor no multicast or reserved ones (bridges on your LAN
+  still work). *(2.1.2)* Your programs can't reach the I2P console, the torrent client or The Lounge
+  either: only the local-only Firefox can, which runs as its own system user (`prestium-localweb`),
+  started for you by the desktop. It opens Prestium's pages as tabs of one window, with the desktop's
+  GTK theme and The Lounge's notifications. It follows the GNOME color-scheme setting
+  (`org.gnome.desktop.interface color-scheme`) as it is when the browser starts; Prestium's default is
+  the light Adwaita look and has no dark-mode switch, so the browser is dark only if you set it
+  yourself (`gsettings set org.gnome.desktop.interface color-scheme prefer-dark`) and then close and
+  open the browser again. Files it saves land in `~/Downloads` (the desktop moves them there from the
+  browser's own folder; if *Save Page As* saves a page complete with its files, only the page itself is
+  moved and its `*_files` folder stays in that folder, `/var/lib/prestium-localweb-downloads`, which you
+  can read but not change), and its file picker is a dialog of the desktop's: only the file you choose
   there is given to the browser, which still sees no folder of yours. It reaches the I2P console only
   through a filter (`prestium-i2pconsole-proxy`, its own system user, the only one the firewall lets
   reach the console) that signs in for it and takes this computer's address out of the pages (below).
@@ -87,7 +98,7 @@ features.
   the Wayland broker and is confirmed in a dialog only the person at the screen can answer, as for the
   I2P settings, so another program can't move Tor onto its own bridge or stop it; sudo allows only
   reading the status.
-- **Tor Monitor (Nyx)** reaches Tor only through Prestium's control-port filter, onion-grater, with a
+- **Tor Monitor (Nyx)** *(2.1.2)* reaches Tor only through Prestium's control-port filter, onion-grater, with a
   profile of its own, made from what Nyx 2.1 and stem actually send. It shows bandwidth graphs,
   circuits (with their relays), Tor's connections to relays, Tor's log and STREAM events in the log
   panel, the configuration and the torrc, and `n` asks for a new identity. What it can't see: Tor's
@@ -102,19 +113,21 @@ features.
 - **Time over Tor:** the clock is set from three pools of onion web servers (on Kicksecure's sdwdate
   design: median of three, Tor consensus check, never before the build date), re-synced at random
   intervals, and moved by a random offset at boot. No NTP and no clearnet time sources.
-- **I2P:** i2pd with a per-boot port (closed again in the firewall when i2pd stops, and only i2pd may
-  answer on it), signature-checked reseeding (over Tor or from a file), I2P mail
+- **I2P:** i2pd with a per-boot port (*(2.1.2)* closed again in the firewall when i2pd stops, and only
+  i2pd may answer on it), signature-checked reseeding (over Tor or from a file), I2P mail
   (Claws Mail, which asks for your postman account on first start and generates Ed25519/Curve25519
   OpenPGP keys), IRC, torrents and Feather on I2P.
   The **I2P Connection Assistant** sets tunnel hops (1 to 7, default 3) for every tunnel, the SOCKS
-  outproxy behind 127.0.0.1:4447 included (it stayed at 1 hop before 2.1.1), the share level and the
+  outproxy behind 127.0.0.1:4447 included (*(2.1.2)*; in 2.1.1 it stayed at 1 hop), the share level and the
   outproxy (Acetone by default, StormyCloud, or your own), each change confirmed at the screen, and
   reseeds. To get the browser going sooner after boot, i2pd keeps only 38 tunnels ready: 2+2 for the browser proxy, 1+1 for most other services, and i2pd's
   default 5+5 for the torrent client. Torrents (I2P) announces to I2P's usual open trackers (postman,
   DgTrack, InsulaOcculta, skank, atia, dg2) as well as the DHT, so magnet links without a tracker still find
-  peers. To add a `.torrent` file, open it with *Torrents (I2P)* from the file manager (or run
-  `prestium-torrents FILE`) and confirm, drop it on the torrent page, or pick it in the page's own file
-  dialog (the desktop's; only that file is given to the browser). Torrents keep their list and progress across i2pd restarts (persistent destination and
+  peers. *(2.1.2)* To add a `.torrent` file, open it with *Torrents (I2P)* from the file manager (or run
+  `prestium-torrents FILE`) and confirm, or pick it in the page's own file dialog (the desktop's; only
+  that file is given to the browser). Dropping a file from the file manager onto the page is not one of
+  these ways: the browser can't read your folders. (In 2.1.1 the page's *Add .torrent* button opens
+  `.torrent` files from the I2P Browser's download folder, read-only.) Torrents keep their list and progress across i2pd restarts (persistent destination and
   DHT peer list), on the Connection Assistant's hops (default 3). i2pd relays
   other people's traffic at the *Low* share level by default (`i2pd.conf`: bandwidth class L, 32 KB/s,
   at most 30 % of it for relaying; floodfill off); the assistant also offers Medium (50 % of 64 KB/s)
@@ -126,11 +139,13 @@ features.
   the two: the I2P router's published address is the address your Tor connections come from. I2P
   hides what you do and whom you talk to, not that this address runs I2P. If that matters, don't
   start Prestium on that network, or connect through one whose address you don't mind being seen.
-  **The I2P console without your address:** the console (*I2P Router Console*) opens through a filter
-  that removes, before the page reaches the browser, the external address table (NTCP2 and SSU2,
+  **The I2P console without your address** *(2.1.2)*: the console (*I2P Router Console*) opens through a
+  filter that removes, before the page reaches the browser, the external address table (NTCP2 and SSU2,
   IPv4 and IPv6, address and port), the Router Ident (anyone can look the router's address up by it),
-  this computer's address and router hash wherever else they appear, and every other non-loopback IP
-  address on every page but *Transports*. *Transports* still lists the routers yours is connected to,
+  this computer's address and router hash wherever else they appear (IPv6 in any written form), and on
+  every page but *Transports* every other IP address that isn't loopback: IPv4 (a dotted number right
+  after "version" stays) and IPv6 in any written form (in brackets, shortened with `::` or written out
+  in full, with an IPv4 tail or a zone id). *Transports* still lists the routers yours is connected to,
   with their addresses (they are other people's, and yours is removed there too). Network status
   ("OK", "Firewalled"), router caps, traffic and tunnels stay. The console's *Set log level* command
   is refused (detailed logs record addresses). If the filter can't check a page, it shows an error
@@ -171,7 +186,7 @@ features.
   itself, press the shield button next to the message box, click the key's icon and pick
   *Verified*. User ID buttons read **Revoke user ID…** (the key keeps working). The `xmpp:` user ID
   Gajim needs has none. **Delete key…** removes the whole key.
-  **OMEMO device:** Gajim keeps each account's OMEMO device ID, identity key, prekeys, sessions and
+  **OMEMO device** *(2.1.2)*: Gajim keeps each account's OMEMO device ID, identity key, prekeys, sessions and
   contacts' trust in `~/.local/share/gajim/omemo_<address>.db`; on a live boot without persistence it
   is gone at shutdown, Gajim makes a new device and every contact sees a new fingerprint. With Gajim
   closed, **Back up OMEMO…** writes the whole database into a new `*.gajim-omemo.asc` file
@@ -233,7 +248,7 @@ features.
   `/run` (bridge lines, Tor's control cookie, IRC sign-in tokens and more) are deleted and checked; a
   failure is logged as "session wipe FAILED", never as success.
 - **Network Logs, only when you ask:** in the default boot Tor and i2pd keep no logs. The boot menu
-  entry *Prestium 2.1.1 (Network Logs)* turns on their logs and *Network > Network Logs*, a read-only
+  entry *Prestium 2.1.2 (Network Logs)* (*Prestium 2.1.1 (Network Logs)* on the 2.1.1 ISO) turns on their logs and *Network > Network Logs*, a read-only
   view of the Tor, I2P and control-port filter logs of that boot.
 - **Apps:** besides the above, OnionShare, KeePassXC, Kleopatra, LibreOffice, Evince (Document Viewer,
   the default for PDF, PostScript, DjVu, XPS and comic books), Audacity, VLC, Loupe, Metadata Cleaner, Feather (Monero, on I2P) and *Unlock Encrypted Volume* for LUKS, VeraCrypt,
@@ -331,7 +346,8 @@ went into it.
 - `auto/`, `config/`, `build.sh`, `scripts/`, `thirdparty/`: the live-build configuration
   (see [BUILDING.md](BUILDING.md)); `thirdparty/` holds the pinned versions, hashes and publisher keys.
 - `i2pseeds.su3`: the signed I2P reseed file the build ships.
-- `Prestium-2.1.1-amd64.iso.torrent`: the torrent for the 2.1.1 ISO (see Verify a download).
+- `Prestium-2.1.1-amd64.iso.torrent`: the torrent for the 2.1.1 ISO, the current release (see Verify a
+  download). There is no torrent for 2.1.2 yet.
 - `Prestium-2.1-amd64.iso.torrent`: the torrent for the previous release, 2.1.
 - `tests/`: checks for the boot chain (dm-verity, boot menu lock, command line policy, Secure Boot),
   the firewall, sandboxes and AppArmor profiles, the Wayland broker and its dialogs, the MAC guard,
