@@ -1,9 +1,10 @@
 # Changelog
 
-## quick_qubes branch: Prestium 2.1.1 for VMs and Qubes OS
+## quick_qubes branch: Prestium for VMs and Qubes OS
 
-A variant of 2.1.1 that runs as a virtual machine guest (KVM/QEMU, VirtualBox, VMware) or as a Qubes OS
-standalone HVM booting the ISO. It builds `Prestium-2.1.1-quick_qubes-amd64.iso`. The hypervisor owns
+A variant of Prestium (released: 2.1.1; this source tree: 2.1.2, not released) that runs as a virtual
+machine guest (KVM/QEMU, VirtualBox, VMware) or as a Qubes OS standalone HVM booting the ISO. It builds
+`Prestium-2.1.2-quick_qubes-amd64.iso` (the published ISO is `Prestium-2.1.1-quick_qubes-amd64.iso`). The hypervisor owns
 the hardware, so bare-metal support is left out. The security layers are unchanged: firewall, AppArmor,
 sandboxes, Tor/I2P isolation, dm-verity, lockdown and the kernel command line with its guard. How to
 run it is in the README's quick_qubes section.
@@ -25,8 +26,9 @@ run it is in the README's quick_qubes section.
   VM; the tools stay, hidden).
 
 ### Changed
-- **Name:** the ISO is `Prestium-2.1.1-quick_qubes-amd64.iso`, os-release has
-  `VARIANT_ID=quick_qubes`, and hook 9000 labels the boot entries "Prestium 2.1.1 quick_qubes". Only the
+- **Name:** the ISO is `Prestium-VERSION-quick_qubes-amd64.iso` (2.1.1 for the release, 2.1.2 from this
+  tree), os-release has `VARIANT_ID=quick_qubes`, and hook 9000 labels the boot entries "Prestium
+  VERSION quick_qubes". Only the
   labels changed: the command lines, `cmdline.policy` and hook 9030 are the same as on `main`.
 - **VM notice:** "running in a virtual machine" is now information (normal urgency, the usual timeout,
   no warning icon), since the VM is the expected environment. It still says what the host can see.
@@ -59,6 +61,246 @@ run it is in the README's quick_qubes section.
   BUILDING.md covers the firmware-free package set, the archive areas, the output name and hook 9980.
 - New `tests/test_quick_qubes.sh`. `test_vm_check.sh`, `test_mac_spoof_udev.sh`,
   `test_mac_guard_policy.py` and `test_mac_guard_dbus.py` are updated for the changes above.
+## 2.1.2: changes since Prestium 2.1.1 (unreleased)
+
+Prestium 2.1.2 is not released: there is no 2.1.2 ISO or torrent; the published ISO is still 2.1.1
+(below). It fixes the findings of the December 2026 audit of the firewall and of real-IP leaks (Tails
+as the baseline): F-17 to F-24; F-25 follows up F-22, F-26 and F-27 follow up F-17 and F-24. It also
+adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section before; the 2.1.1 ISO
+(torrent of 2026-11-25) was made before any of them.
+
+### Security
+- **Programs of the user can no longer reach the I2P console, the torrent client or The Lounge
+  (F-17).** The firewall let group `prestium-localweb` reach 127.0.0.1 ports 7070, 7685, 9000 and 9010
+  (the local-only Firefox ran with that group through `sg`), and `user` was a member, so any program of
+  the user could run `sg prestium-localweb` without a password and read the i2pd console (which shows
+  the machine's public address), drive the torrent RPC or The Lounge, and read the console password
+  (`/run/prestium/i2pd-console.pass` was group `user`). Now `prestium-localweb` is a system user and
+  the firewall matches that uid only; `user` is taken out of the group (hook 0100). The Wayland broker
+  starts the browser (new requests `localweb console|torrents|irc-i2p|irc-tor`) as that user in a
+  transient service (`ProtectHome=yes`, `PrivateTmp=yes`, no session bus, `UMask=0027`) on a second
+  restricted Wayland socket, `/run/prestium-wl/<uid>/localweb/apps` (root:prestium-localweb 0660).
+  The broker reads the console password (now root-only, 0600) and The Lounge's sign-in token and hands
+  them over in a one-off page in the browser's own 0700 directory, never in a command line (F-27: the
+  console password now goes to the console's filter only).
+  `prestium-localfox`, `prestium-i2p-console`, `prestium-irc` and `prestium-torrents` only name the page.
+  Adding a torrent goes through the broker too (`torrent-add`, confirmed in a dialog; the file is read
+  as the user, the RPC call is made as `prestium-localweb`); before, `prestium-torrents FILE` posted to
+  the RPC as `user`, which the firewall refused. Its file picker sees no folder of yours; add a
+  `.torrent` from the file manager (*Open With Torrents (I2P)*) or with `prestium-torrents FILE`. (As
+  first made, each local page opened in a window and profile of its own with GTK's default look and no
+  notifications, and the browser saved to `/var/lib/prestium-localweb-downloads`; F-26 brings back one
+  window, the desktop's look, notifications, `~/Downloads` and a file picker.) Not yet tried on a
+  booted ISO (Firefox on the second socket, as a system user). Tests: `tests/test_localweb_broker.py`, `tests/test_localfox_argv.sh`,
+  `tests/test_firewall_netns.sh`.
+
+- **i2pd's port closes when i2pd stops, and only i2pd may answer on it (F-18).** The inbound rule for
+  i2pd's per-boot port stayed until the next start, and the ESTABLISHED rule let any process answer:
+  a program of the user that bound the port while i2pd was stopped took connections from I2P peers.
+  `prestium-i2pd-port stop` (i2pd's new `ExecStopPost`) removes the port and console password files
+  and reloads a running ferm (never starts one, skipped while the system shuts down; a failure is
+  logged and exits non-zero, the files are removed anyway). ferm.conf drops anything sent from that
+  port by another uid, before the ESTABLISHED rule, so even a stale rule serves nobody else.
+  Tests: `tests/test_i2pd_port_rollback.sh`, `tests/test_firewall_netns.sh`.
+
+- **The SOCKS outproxy follows the I2P hop setting (F-19).** `socks-outproxy-tcp/udp` (clearnet
+  through 127.0.0.1:4447) stayed at 1 hop with length variance 1 whatever the I2P Connection Assistant
+  was set to; they now ship at 3 hops without variance and the assistant sets them like every other
+  tunnel. The README says so. Tests: `tests/test_i2p_mode.py`, `tests/test_i2p_tunnel_budget.py`.
+
+- **Before ferm loads, only root may use loopback (F-20).** The early drop-all
+  (`prestium-firewall-early`, also ferm's `ExecStop`) accepted all loopback output, so every uid could
+  reach every local service until ferm loaded or after it stopped. Now: loopback output for uid 0 and
+  established connections only; without the owner or state module the rule is missing and loopback
+  stays closed (fail closed, reported). Test: `tests/test_firewall_early.sh`.
+
+- **No IPv6 and no connection sharing through NetworkManager (F-21).** `prestium-mac-guard` sets any
+  connection's `ipv6.method` back to `disabled` (NetworkManager fills in `auto` for a connection made
+  without an IPv6 setting, which turns IPv6 back on for the device), reapplied on an active device
+  (disconnected if that fails), and resets `shared` mode (DHCP server, forwarding, NAT for other
+  devices) with a disconnect and a safety flag, like a MAC change. NetworkManager adds no firewall rules
+  of its own (`firewall-backend=none`). With `nomacspoof` the guard now runs too and checks only these.
+  Tests: `tests/test_mac_guard_policy.py`, `tests/test_mac_guard_dbus.py`.
+
+- **Nyx gets an allowlist at the Tor control filter (F-22).** onion-grater let Nyx GETINFO and GETCONF
+  anything but a few address keys and subscribe to every event: for example `config-text`,
+  `entry-guards`, STREAM and ADDRMAP events (every destination the other Tor apps open) or
+  STATUS_SERVER (the external address). It now gets what Nyx 2.1 asks for in its panels (version,
+  traffic, process, uptime, consensus and descriptors, circuits, exit policy, accounting, listeners;
+  BW, CIRC, ORCONN, NEWCONSENSUS, NEWDESC, NS, STATUS_CLIENT/GENERAL and the log levels) and nothing
+  else; Nyx shows the rest empty. Not yet tried with Nyx on a booted ISO. Test:
+  `tests/test_onion_grater_nyx.py`. (F-25 replaces this list with a profile of its own; the CIRC events
+  and the circuit-status answer this list let through still carried Tor Browser's per-site isolation
+  names and onion addresses.)
+
+- **i2pd and Tor can't send to private, link-local or multicast addresses (F-23).** i2pd may no
+  longer send to 0/8, 10/8, 169.254/16, 172.16/12, 192.168/16, 224/4 and 240/4 (I2P peers publish
+  public addresses; UPnP is off); Tor not to 224/4 and 240/4 (bridges on a private network and
+  Snowflake's WebRTC keep working; reseeding over Tor is unaffected). Test: `tests/test_firewall_netns.sh`.
+
+- **The README says what I2P shows about you (F-24).** i2pd publishes this computer's public IP
+  address and port in the I2P network database, relays other people's traffic through it, and Tor and
+  I2P used from the same address can be linked by someone who watches both.
+
+- **A firewall test in network namespaces (F-17 to F-23).** `tests/test_firewall_netns.sh` renders
+  ferm.conf, converts it to nftables (`iptables-restore-translate`: this box's and many CI kernels
+  have no `xt_owner` for legacy iptables) and loads it in a private namespace pair, then probes as each
+  uid: who reaches which loopback port and the network, `sg prestium-localweb` reaching none of the
+  local pages, i2pd's port answered only by i2pd and closed after a stop, the address limits of F-23,
+  and no IPv6. It SKIPs (and claims nothing) without root, namespaces, nft, ferm or the translator.
+  Not covered there: packets without a socket (nft's `skuid !=` does not match them, xt_owner's
+  `! --uid-owner` does), the Snowflake include, and the early drop-all where legacy iptables has no
+  owner match (SKIP).
+
+- **Nyx gets a control-port profile of its own (F-25).** onion-grater's `nyx` profile is now derived
+  from what Nyx 2.1.0 and stem 1.8 send (their source, and Nyx 2.1.0 run against the filter and a
+  stand-in Tor), and documented item by item in the filter. What works: the header, bandwidth graphs
+  and accounting, circuits with their relays, the connections page (Nyx reads Tor's connections from
+  `/proc/net/tcp` itself and asks the filter only about relays), Tor's log events, STREAM events in the
+  log panel again, the configuration page (GETCONF of every option Tor 0.4.9 has, but the hidden ones
+  below; it now stays current, because CONF_CHANGED events pass), the torrc page, and `n` (NEWNYM).
+  What stays refused: GETINFO `address`, `fingerprint`, `config-text`, `entry-guards`, `stream-status`,
+  `onions/*`, `hs/*`, `status/clients-seen`; GETCONF of bridge lines and their secrets, upstream proxies
+  and their credentials, this computer's own addresses, relay identity, onion service and client-auth
+  directories, `MapAddress`, pluggable-transport server settings and the internal `__` options (Nyx shows
+  them blank); STATUS_SERVER, ADDRMAP, GUARD, HS_DESC and CLIENTS_SEEN events; every signal but NEWNYM
+  (CLEARDNSCACHE, which F-22 allowed and Nyx never sends, is gone; Nyx's "reload torrc" gets an error);
+  and every command that changes Tor (SETCONF, RESETCONF, SAVECONF, LOADCONF, TAKEOWNERSHIP, DROPGUARDS,
+  MAPADDRESS, circuit and stream commands, HSFETCH, ADD_ONION, DEL_ONION, ONION_CLIENT_AUTH_*). New:
+  Tor's answers are rewritten for Nyx on the way back. STREAM events keep id, status, circuit, port,
+  reason and purpose, but the destination reads `[scrubbed]:PORT`; SOCKS_USERNAME and SOCKS_PASSWORD
+  (Tor Browser's first-party isolation domain) and REND_QUERY (the onion address a circuit is for) are
+  removed from CIRC and STREAM events and from circuit-status; CONF_CHANGED events lose the lines of
+  hidden options. Why this narrow: any program of the user can start Nyx and read its screen, so Nyx
+  gets nothing such a program couldn't see anyway that would tell where this computer is or what the
+  other Tor apps visit. Visible on purpose: the circuits' relays (the guard among them) and Tor's
+  connections to relays and bridges, which `/proc/net/tcp` shows every program. Bridge lines are also
+  readable in `/etc/tor/torrc.d/50-prestium-assistant.conf` (the Tor Connection Assistant shows them
+  from there), so hiding them from Nyx is defence in depth. The filter now logs each refused request
+  once per connection (Nyx's configuration page used to log a line for every hidden option on every
+  redraw). Not tried on a booted ISO: Nyx against the real Tor through the filter (the test drives
+  stem's Controller, as Nyx does, through the real filter code to a stand-in Tor; Nyx 2.1.0 itself was
+  run against them once by hand, from the upstream 2.1.0 source with Debian's `python3.11.patch`
+  (`inspect.getfullargspec`), the only code patch in Debian's 2.1.0-3). Test: `tests/test_onion_grater_nyx.py`.
+
+- **The local-only Firefox gets one window, the desktop's look, notifications, `~/Downloads` and a
+  file picker back, still without your home (F-26).** F-17 left it a window and profile per page, GTK's
+  default look, no notifications, downloads in a folder you could only read, and no way to pick a file.
+  Now: one browser and one profile; each page (console, torrents, IRC (I2P), IRC (Tor)) opens as a new
+  tab (Firefox's remote, on a private dbus-daemon of the browser's own in `/run/prestium-localfox`,
+  0700, with `bus.conf` letting only `prestium-localweb` connect and starting nothing on demand; the
+  session bus stays out of reach, so there is still no AT-SPI and no notification or secrets service).
+  On that bus a small portal (`prestium-localweb-portal`) answers only Settings and FileChooser.
+  *Look:* the broker reads the user's `org.gnome.desktop.interface` settings (theme, icons, cursor,
+  font, color scheme) as the user, passes only installed theme names and plain values, and the start
+  script sets `GTK_THEME` (with `:dark` for *prefer-dark*) and the cursor; GTK and Firefox read the same
+  values from the portal. The look is read when the browser starts. Prestium itself has no dark-mode
+  setting and its default is the light Adwaita look (color scheme `default`): the browser is dark only
+  when the user sets `color-scheme` to `prefer-dark` (e.g. with `gsettings`) before it starts. *Notifications:*
+  Firefox's own small alert windows (`alerts.useSystemBackend` off: no D-Bus notification service is
+  reachable), allowed for The Lounge (127.0.0.1:9000 and 9010) only, every other site's request blocked
+  (policies.json). This is the safest working variant, not the desktop's notification bubbles.
+  *Downloads:* Firefox still writes into `/var/lib/prestium-localweb-downloads` (all it may write); the
+  broker moves each finished file (a regular file of `prestium-localweb`, one link, no `.part`
+  companion, unchanged for 3 s, 8 GB at most) into `~/Downloads`: it opens the file without following
+  links and a process of the user copies it from that descriptor under a new plain name (never over a
+  file, never through a link), then the broker removes the original if it is still the same file.
+  Firefox's download list then shows the file as moved. "Save Page As" also goes to that folder (no
+  dialog); when it saves a page complete with its files, only the page is moved: the mover takes
+  regular files only, so the page's `*_files` folder stays in `/var/lib/prestium-localweb-downloads`
+  (readable by the user, not writable). *File picker:* the portal asks the broker on `/run/prestium-wl/<uid>/localweb/picker`
+  (root:prestium-localweb 0660; the broker answers only that uid, one dialog at a time); the broker
+  shows a file dialog as the user on the full Wayland socket (so the browser can't draw or answer it),
+  reads only the file chosen there (16 MB at most) as the user, and copies it into the browser's own
+  `picked/` folder (0700, removed after 10 minutes). Folders can't be picked. The `.torrent` routes of
+  F-17 (file manager, `prestium-torrents FILE`, the confirmation) are unchanged; dropping a file from
+  the file manager onto the page is not a way to add one (the browser can't read the user's folders,
+  and nothing passes a dropped file to it).
+  *Start-up:* the broker decides between starting the browser and opening a tab under one lock, so
+  requests at the same moment start one browser and the others become tabs (a unit that is still
+  going away is waited for); a tab asked for while the browser is still starting waits (at most 45 s)
+  for the private bus and Firefox's remote name on it instead of failing. Timeouts, longest last: that
+  wait 45 s, the tab's transient service 60 s, the broker's systemd-run 90 s, `prestium-wl` 240 s.
+  AppArmor: the browser's profile adds its private bus and runtime directory, still nothing in `/home`.
+  Not tried on a booted ISO: Firefox's remote on the private bus, the portal with real GTK and Firefox
+  (theme, dark mode, the picker), Firefox's alert windows on labwc, and the moves on the live system;
+  the tests run the broker code (also its systemd path, with a stand-in systemd-run and systemctl), the
+  start script (its wait against a real dbus-daemon), the real dbus-daemon and the portal with
+  stand-ins.
+  Tests: `tests/test_localweb_broker.py`, `tests/test_localweb_portal.py`, `tests/test_localfox_argv.sh`.
+
+- **The I2P console goes through a filter that removes this computer's address (F-27).** The console
+  shows the router's external address and ports and its Router Ident (which leads to the address in the
+  netDb), so the window, a screenshot or a screen share gave the address away. Now
+  `prestium-i2pconsole-proxy` (uid `prestium-i2pconsole`, its own hardened unit, `ProtectSystem=strict`,
+  no capabilities, `IPAddressAllow=localhost`, AF_INET and AF_UNIX only, AppArmor `prestium_i2pconsole_proxy`
+  enforced, with `attach_disconnected` and read-only name-service files like onion-grater's, no UDP; it
+  binds without looking its own host name up) listens on 127.0.0.1:7071 and is the only uid ferm lets reach the console on 7070; the
+  local-only Firefox gets 7071 instead of 7070. The console password file is root:prestium-i2pconsole
+  0640: the filter signs in, the browser never gets the password (and no program of the user can read
+  it). Derived from i2pd 3.0.0's `daemon/HTTPServer.cpp` and matched by markup and by value, not by the
+  (translatable) labels. Removed: the main page's `extaddr` table (NTCP2/SSU2, v4/v6, address and port,
+  or "supported :port"); the Router Ident; this computer's addresses and router hash, learned from the
+  main page (read again at most every 30 s before any other page), on every page (IPv6 compared by
+  value, in any written form); and on every page but Transports every IPv4 address that isn't loopback
+  (a dotted number right after "version" or "v", or with a fifth part, stays) and every valid IPv6
+  address but `::1` and `::`, in any written form: in brackets (with a port after them), shortened or
+  written out in full, with an IPv4 tail (`::ffff:a.b.c.d`, removed whole) or a zone id, or with
+  `:port` and no brackets (an invalid bracketed one with two colons is removed too). Kept: Transports'
+  list of peers with their addresses (other routers'; this computer's own is removed there too, in
+  any written form), network status, router caps, version, traffic, tunnels ("me"), local
+  destinations, SAM sessions, I2P tunnels, and the commands with i2pd's own tokens (they pass in the
+  query string, untouched), except *set_loglevel*, which is refused (debug and info logs record
+  addresses). Only GET and HEAD; the browser's own Authorization header is never forwarded; gzip and
+  deflate are decoded, chunked answers read whole, Content-Length recomputed, `Refresh` kept when it is
+  i2pd's own form; anything else (another encoding or type, not UTF-8, larger than 8 MB, an `extaddr`
+  table without an end, a wrong password, the console down, a learned address that survived) gets an
+  error page, never the unfiltered page. Limits: an address in a form the filter doesn't recognise
+  (for example spelled out in words, or in hex without colons) could still show; i2pd's logs and the
+  network database still hold the address; anything that reaches 7070 directly (only the filter's uid
+  can) sees everything. Not tried on a booted ISO (the test runs the filter against a stand-in console
+  with i2pd 3.0.0's markup). Tests: `tests/test_i2pconsole_proxy.py`, `tests/test_firewall_netns.sh`.
+
+### New
+- **OMEMO device backup in Gajim OpenPGP Keys.** Gajim 2.1 keeps an account's OMEMO device ID,
+  identity key pair, prekeys, sessions and contacts' trust in `~/.local/share/gajim/omemo_<address>.db`.
+  On a live boot it was lost at every shutdown, so Gajim made a new device and contacts had to trust a
+  new fingerprint each time; there was no way to export or import it. The window has an *OMEMO device*
+  section (device ID, fingerprint, sessions, contacts' keys and their trust) with **Back up OMEMO…** and **Restore
+  OMEMO…**, also `--omemo-backup ADDRESS FILE` and `--omemo-restore ADDRESS FILE`. Both need Gajim
+  closed. The backup is the whole database with a header (account, device ID, fingerprint, schema
+  version) in a new `*.gajim-omemo.asc` file, encrypted with `gpg --symmetric` (AES-256, SHA-512 S2K,
+  65011712 iterations, as the key backups) and a passphrase pinentry asks for; it is refused while Gajim
+  is running or the database has an uncommitted journal or WAL. A restore first decrypts (GnuPG must
+  report `DECRYPTION_OKAY`; an unencrypted or foreign file is refused) and checks the account and the
+  database in memory (SQLite `integrity_check`, Gajim's `user_version` 12, the five tables and their
+  columns, no triggers or views, exactly one identity with a valid device ID and key sizes); only then
+  is the current database (and any `-wal`, `-shm`, `-journal`) renamed to
+  `omemo_<address>.db.before-import-<UTC time>` and the backup written to a temporary file, synced and
+  moved into place with mode 600. The profile now allows the app (not its gpg) to read and write
+  `omemo_*.db` and those files, still no other Gajim database, and to write new `*.gajim-omemo.asc` files
+  in `~/Documents` or under `/media`. A wrong passphrase now says so instead of GnuPG's "Bad session
+  key". Caveats: one device must not run on two computers at once, and a restored older backup may
+  not decrypt some messages until the sessions renew. Tested by `tests/test_gajim_omemo.py` (databases
+  made by Gajim's own OMEMO storage and session manager; a round trip read back by Gajim's storage keeps
+  the device ID, fingerprint and a contact's Verified trust; every refusal leaves the database
+  unchanged) and new lines in `tests/test_apparmor_gajim_keys.sh`. Not yet tested on a booted ISO.
+
+### Build
+- **Version 2.1.2.** Hook 0400 (os-release `VERSION_ID`, `/etc/issue`, the boot menu labels, here
+  "Prestium 2.1.2 quick_qubes, VM only"),
+  `config/common` and `auto/config` image name, `build.sh` ISO name, BUILDING.md and the README say
+  2.1.2, so an image built from this tree doesn't call itself 2.1.1. The README keeps the 2.1.1
+  torrent as the download and says 2.1.2 is source only. Test: `tests/test_version.sh` (also: a
+  version with a torrent has a dated section, an unreleased one has no torrent).
+- **Tests.** `tests/test_mac_guard_dbus.py` waits for the flag file and the egress filter instead of
+  reading them once (it failed now and then under load).
+
+### quick_qubes only
+- **The MAC guard's IPv6 and shared-mode checks (F-21) cover Qubes OS's Xen cards too.** The F-09
+  exemption keeps only such a card's host-assigned MAC address (no egress filter, no disconnect for
+  using it); connection settings, IPv6 and shared mode included, are checked for every device.
+
 ## 2.1.1: changes since Prestium 2.1 (2026-11-25)
 
 Prestium 2.1.1 is a security and bug-fix release on top of Prestium 2.1. It fixes the findings of the
@@ -69,8 +311,6 @@ order the work was done in.
 
 The quick_qubes-only changes are at the end of this section; what the quick_qubes variant is, and how
 it differs from `main`, is in the section above.
-F-17 to F-24 come from the December 2026 audit of the firewall and of real-IP leaks (Tails as the
-baseline); F-25 follows up F-22.
 
 ### Security
 - **Confined applications no longer reach the session bus, the system bus or the Wayland broker
@@ -224,179 +464,6 @@ baseline); F-25 follows up F-22.
   7.3 kernel would need AppArmor 5 (not in trixie) for Unix-socket path mediation.
   Test: `tests/test_release_docs.sh`.
 
-- **Programs of the user can no longer reach the I2P console, the torrent client or The Lounge
-  (F-17).** The firewall let group `prestium-localweb` reach 127.0.0.1 ports 7070, 7685, 9000 and 9010
-  (the local-only Firefox ran with that group through `sg`), and `user` was a member, so any program of
-  the user could run `sg prestium-localweb` without a password and read the i2pd console (which shows
-  the machine's public address), drive the torrent RPC or The Lounge, and read the console password
-  (`/run/prestium/i2pd-console.pass` was group `user`). Now `prestium-localweb` is a system user and
-  the firewall matches that uid only; `user` is taken out of the group (hook 0100). The Wayland broker
-  starts the browser (new requests `localweb console|torrents|irc-i2p|irc-tor`) as that user in a
-  transient service (`ProtectHome=yes`, `PrivateTmp=yes`, no session bus, `UMask=0027`) on a second
-  restricted Wayland socket, `/run/prestium-wl/<uid>/localweb/apps` (root:prestium-localweb 0660).
-  The broker reads the console password (now root-only, 0600) and The Lounge's sign-in token and hands
-  them over in a one-off page in the browser's own 0700 directory, never in a command line (F-27: the
-  console password now goes to the console's filter only).
-  `prestium-localfox`, `prestium-i2p-console`, `prestium-irc` and `prestium-torrents` only name the page.
-  Adding a torrent goes through the broker too (`torrent-add`, confirmed in a dialog; the file is read
-  as the user, the RPC call is made as `prestium-localweb`); before, `prestium-torrents FILE` posted to
-  the RPC as `user`, which the firewall refused. Its file picker sees no folder of yours; add a
-  `.torrent` from the file manager (*Open With Torrents (I2P)*) or with `prestium-torrents FILE`. (As
-  first made, each local page opened in a window and profile of its own with GTK's default look and no
-  notifications, and the browser saved to `/var/lib/prestium-localweb-downloads`; F-26 brings back one
-  window, the desktop's look, notifications, `~/Downloads` and a file picker.) Not yet tried on a
-  booted ISO (Firefox on the second socket, as a system user). Tests: `tests/test_localweb_broker.py`, `tests/test_localfox_argv.sh`,
-  `tests/test_firewall_netns.sh`.
-
-- **i2pd's port closes when i2pd stops, and only i2pd may answer on it (F-18).** The inbound rule for
-  i2pd's per-boot port stayed until the next start, and the ESTABLISHED rule let any process answer:
-  a program of the user that bound the port while i2pd was stopped took connections from I2P peers.
-  `prestium-i2pd-port stop` (i2pd's new `ExecStopPost`) removes the port and console password files
-  and reloads a running ferm (never starts one, skipped while the system shuts down; a failure is
-  logged and exits non-zero, the files are removed anyway). ferm.conf drops anything sent from that
-  port by another uid, before the ESTABLISHED rule, so even a stale rule serves nobody else.
-  Tests: `tests/test_i2pd_port_rollback.sh`, `tests/test_firewall_netns.sh`.
-
-- **The SOCKS outproxy follows the I2P hop setting (F-19).** `socks-outproxy-tcp/udp` (clearnet
-  through 127.0.0.1:4447) stayed at 1 hop with length variance 1 whatever the I2P Connection Assistant
-  was set to; they now ship at 3 hops without variance and the assistant sets them like every other
-  tunnel. The README says so. Tests: `tests/test_i2p_mode.py`, `tests/test_i2p_tunnel_budget.py`.
-
-- **Before ferm loads, only root may use loopback (F-20).** The early drop-all
-  (`prestium-firewall-early`, also ferm's `ExecStop`) accepted all loopback output, so every uid could
-  reach every local service until ferm loaded or after it stopped. Now: loopback output for uid 0 and
-  established connections only; without the owner or state module the rule is missing and loopback
-  stays closed (fail closed, reported). Test: `tests/test_firewall_early.sh`.
-
-- **No IPv6 and no connection sharing through NetworkManager (F-21).** `prestium-mac-guard` sets any
-  connection's `ipv6.method` back to `disabled` (NetworkManager fills in `auto` for a connection made
-  without an IPv6 setting, which turns IPv6 back on for the device), reapplied on an active device
-  (disconnected if that fails), and resets `shared` mode (DHCP server, forwarding, NAT for other
-  devices) with a disconnect and a safety flag, like a MAC change. NetworkManager adds no firewall rules
-  of its own (`firewall-backend=none`). With `nomacspoof` the guard now runs too and checks only these.
-  Tests: `tests/test_mac_guard_policy.py`, `tests/test_mac_guard_dbus.py`.
-
-- **Nyx gets an allowlist at the Tor control filter (F-22).** onion-grater let Nyx GETINFO and GETCONF
-  anything but a few address keys and subscribe to every event: for example `config-text`,
-  `entry-guards`, STREAM and ADDRMAP events (every destination the other Tor apps open) or
-  STATUS_SERVER (the external address). It now gets what Nyx 2.1 asks for in its panels (version,
-  traffic, process, uptime, consensus and descriptors, circuits, exit policy, accounting, listeners;
-  BW, CIRC, ORCONN, NEWCONSENSUS, NEWDESC, NS, STATUS_CLIENT/GENERAL and the log levels) and nothing
-  else; Nyx shows the rest empty. Not yet tried with Nyx on a booted ISO. Test:
-  `tests/test_onion_grater_nyx.py`. (F-25 replaces this list with a profile of its own; the CIRC events
-  and the circuit-status answer this list let through still carried Tor Browser's per-site isolation
-  names and onion addresses.)
-
-- **i2pd and Tor can't send to private, link-local or multicast addresses (F-23).** i2pd may no
-  longer send to 0/8, 10/8, 169.254/16, 172.16/12, 192.168/16, 224/4 and 240/4 (I2P peers publish
-  public addresses; UPnP is off); Tor not to 224/4 and 240/4 (bridges on a private network and
-  Snowflake's WebRTC keep working; reseeding over Tor is unaffected). Test: `tests/test_firewall_netns.sh`.
-
-- **The README says what I2P shows about you (F-24).** i2pd publishes this computer's public IP
-  address and port in the I2P network database, relays other people's traffic through it, and Tor and
-  I2P used from the same address can be linked by someone who watches both.
-
-- **A firewall test in network namespaces (F-17 to F-23).** `tests/test_firewall_netns.sh` renders
-  ferm.conf, converts it to nftables (`iptables-restore-translate`: this box's and many CI kernels
-  have no `xt_owner` for legacy iptables) and loads it in a private namespace pair, then probes as each
-  uid: who reaches which loopback port and the network, `sg prestium-localweb` reaching none of the
-  local pages, i2pd's port answered only by i2pd and closed after a stop, the address limits of F-23,
-  and no IPv6. It SKIPs (and claims nothing) without root, namespaces, nft, ferm or the translator.
-  Not covered there: packets without a socket (nft's `skuid !=` does not match them, xt_owner's
-  `! --uid-owner` does), the Snowflake include, and the early drop-all where legacy iptables has no
-  owner match (SKIP).
-
-- **Nyx gets a control-port profile of its own (F-25).** onion-grater's `nyx` profile is now derived
-  from what Nyx 2.1.0 and stem 1.8 send (their source, and Nyx 2.1.0 run against the filter and a
-  stand-in Tor), and documented item by item in the filter. What works: the header, bandwidth graphs
-  and accounting, circuits with their relays, the connections page (Nyx reads Tor's connections from
-  `/proc/net/tcp` itself and asks the filter only about relays), Tor's log events, STREAM events in the
-  log panel again, the configuration page (GETCONF of every option Tor 0.4.9 has, but the hidden ones
-  below; it now stays current, because CONF_CHANGED events pass), the torrc page, and `n` (NEWNYM).
-  What stays refused: GETINFO `address`, `fingerprint`, `config-text`, `entry-guards`, `stream-status`,
-  `onions/*`, `hs/*`, `status/clients-seen`; GETCONF of bridge lines and their secrets, upstream proxies
-  and their credentials, this computer's own addresses, relay identity, onion service and client-auth
-  directories, `MapAddress`, pluggable-transport server settings and the internal `__` options (Nyx shows
-  them blank); STATUS_SERVER, ADDRMAP, GUARD, HS_DESC and CLIENTS_SEEN events; every signal but NEWNYM
-  (CLEARDNSCACHE, which F-22 allowed and Nyx never sends, is gone; Nyx's "reload torrc" gets an error);
-  and every command that changes Tor (SETCONF, RESETCONF, SAVECONF, LOADCONF, TAKEOWNERSHIP, DROPGUARDS,
-  MAPADDRESS, circuit and stream commands, HSFETCH, ADD_ONION, DEL_ONION, ONION_CLIENT_AUTH_*). New:
-  Tor's answers are rewritten for Nyx on the way back. STREAM events keep id, status, circuit, port,
-  reason and purpose, but the destination reads `[scrubbed]:PORT`; SOCKS_USERNAME and SOCKS_PASSWORD
-  (Tor Browser's first-party isolation domain) and REND_QUERY (the onion address a circuit is for) are
-  removed from CIRC and STREAM events and from circuit-status; CONF_CHANGED events lose the lines of
-  hidden options. Why this narrow: any program of the user can start Nyx and read its screen, so Nyx
-  gets nothing such a program couldn't see anyway that would tell where this computer is or what the
-  other Tor apps visit. Visible on purpose: the circuits' relays (the guard among them) and Tor's
-  connections to relays and bridges, which `/proc/net/tcp` shows every program. Bridge lines are also
-  readable in `/etc/tor/torrc.d/50-prestium-assistant.conf` (the Tor Connection Assistant shows them
-  from there), so hiding them from Nyx is defence in depth. The filter now logs each refused request
-  once per connection (Nyx's configuration page used to log a line for every hidden option on every
-  redraw). Not tried on a booted ISO: Nyx against the real Tor through the filter (the test drives
-  stem's Controller, as Nyx does, through the real filter code to a stand-in Tor; Nyx 2.1.0 itself was
-  run against them once by hand, from the upstream 2.1.0 source with Debian's `python3.11.patch`
-  (`inspect.getfullargspec`), the only code patch in Debian's 2.1.0-3). Test: `tests/test_onion_grater_nyx.py`.
-
-- **The local-only Firefox gets one window, the desktop's look, notifications, `~/Downloads` and a
-  file picker back, still without your home (F-26).** F-17 left it a window and profile per page, GTK's
-  default look, no notifications, downloads in a folder you could only read, and no way to pick a file.
-  Now: one browser and one profile; each page (console, torrents, IRC (I2P), IRC (Tor)) opens as a new
-  tab (Firefox's remote, on a private dbus-daemon of the browser's own in `/run/prestium-localfox`,
-  0700, with `bus.conf` letting only `prestium-localweb` connect and starting nothing on demand; the
-  session bus stays out of reach, so there is still no AT-SPI and no notification or secrets service).
-  On that bus a small portal (`prestium-localweb-portal`) answers only Settings and FileChooser.
-  *Look:* the broker reads the user's `org.gnome.desktop.interface` settings (theme, icons, cursor,
-  font, color scheme) as the user, passes only installed theme names and plain values, and the start
-  script sets `GTK_THEME` (with `:dark` for *prefer-dark*) and the cursor; GTK and Firefox read the same
-  values (dark mode included) from the portal. The look is read when the browser starts. *Notifications:*
-  Firefox's own small alert windows (`alerts.useSystemBackend` off: no D-Bus notification service is
-  reachable), allowed for The Lounge (127.0.0.1:9000 and 9010) only, every other site's request blocked
-  (policies.json). This is the safest working variant, not the desktop's notification bubbles.
-  *Downloads:* Firefox still writes into `/var/lib/prestium-localweb-downloads` (all it may write); the
-  broker moves each finished file (a regular file of `prestium-localweb`, one link, no `.part`
-  companion, unchanged for 3 s, 8 GB at most) into `~/Downloads`: it opens the file without following
-  links and a process of the user copies it from that descriptor under a new plain name (never over a
-  file, never through a link), then the broker removes the original if it is still the same file.
-  Firefox's download list then shows the file as moved. "Save Page As" also goes to that folder (no
-  dialog). *File picker:* the portal asks the broker on `/run/prestium-wl/<uid>/localweb/picker`
-  (root:prestium-localweb 0660; the broker answers only that uid, one dialog at a time); the broker
-  shows a file dialog as the user on the full Wayland socket (so the browser can't draw or answer it),
-  reads only the file chosen there (16 MB at most) as the user, and copies it into the browser's own
-  `picked/` folder (0700, removed after 10 minutes). Folders can't be picked. The `.torrent` routes of
-  F-17 (file manager, `prestium-torrents FILE`, the confirmation) and drag and drop are unchanged.
-  AppArmor: the browser's profile adds its private bus and runtime directory, still nothing in `/home`.
-  Not tried on a booted ISO: Firefox's remote on the private bus, the portal with real GTK and Firefox
-  (theme, dark mode, the picker), Firefox's alert windows on labwc, and the moves on the live system;
-  the tests run the broker code, the start script, the real dbus-daemon and the portal with stand-ins.
-  Tests: `tests/test_localweb_broker.py`, `tests/test_localweb_portal.py`, `tests/test_localfox_argv.sh`.
-
-- **The I2P console goes through a filter that removes this computer's address (F-27).** The console
-  shows the router's external address and ports and its Router Ident (which leads to the address in the
-  netDb), so the window, a screenshot or a screen share gave the address away. Now
-  `prestium-i2pconsole-proxy` (uid `prestium-i2pconsole`, its own hardened unit, `ProtectSystem=strict`,
-  no capabilities, `IPAddressAllow=localhost`, AF_INET and AF_UNIX only, AppArmor `prestium_i2pconsole_proxy`
-  enforced) listens on 127.0.0.1:7071 and is the only uid ferm lets reach the console on 7070; the
-  local-only Firefox gets 7071 instead of 7070. The console password file is root:prestium-i2pconsole
-  0640: the filter signs in, the browser never gets the password (and no program of the user can read
-  it). Derived from i2pd 3.0.0's `daemon/HTTPServer.cpp` and matched by markup and by value, not by the
-  (translatable) labels. Removed: the main page's `extaddr` table (NTCP2/SSU2, v4/v6, address and port,
-  or "supported :port"); the Router Ident; this computer's addresses and router hash, learned from the
-  main page (read again at most every 30 s before any other page), on every page; and every IPv4
-  address that isn't loopback and every IPv6 address in brackets or with `::` on every page but
-  Transports. Kept: Transports' list of peers with their addresses (other routers'; this computer's
-  own is removed there too), network status, router caps, version, traffic, tunnels ("me"), local
-  destinations, SAM sessions, I2P tunnels, and the commands with i2pd's own tokens (they pass in the
-  query string, untouched), except *set_loglevel*, which is refused (debug and info logs record
-  addresses). Only GET and HEAD; the browser's own Authorization header is never forwarded; gzip and
-  deflate are decoded, chunked answers read whole, Content-Length recomputed, `Refresh` kept when it is
-  i2pd's own form; anything else (another encoding or type, not UTF-8, larger than 8 MB, an `extaddr`
-  table without an end, a wrong password, the console down, a learned address that survived) gets an
-  error page, never the unfiltered page. Limits: an address in a form the filter doesn't recognise
-  (an IPv6 address without brackets or `::`, on Transports) could still show; i2pd's logs and the
-  network database still hold the address; anything that reaches 7070 directly (only the filter's uid
-  can) sees everything. Not tried on a booted ISO (the test runs the filter against a stand-in console
-  with i2pd 3.0.0's markup). Tests: `tests/test_i2pconsole_proxy.py`, `tests/test_firewall_netns.sh`.
-
 ### New
 - **Gajim OpenPGP Keys** (`/usr/local/bin/prestium-gajim-keys`, *Communication* menu after Gajim),
   a GTK 3 window for the keys of Gajim's OpenPGP plugin. gajim-openpgp keeps one keyring per account
@@ -427,30 +494,6 @@ baseline); F-25 follows up F-22.
   import from a `pubring.kbx` and a keyboxd keyring left unchanged, backups and restores, the command
   line, and Gajim's own plugin backend accepting the keys) and `tests/test_apparmor_gajim_keys.sh`
   (paths from an strace of every flow, against the compiled profile). Not yet tested on a booted ISO.
-
-- **OMEMO device backup in Gajim OpenPGP Keys.** Gajim 2.1 keeps an account's OMEMO device ID,
-  identity key pair, prekeys, sessions and contacts' trust in `~/.local/share/gajim/omemo_<address>.db`.
-  On a live boot it was lost at every shutdown, so Gajim made a new device and contacts had to trust a
-  new fingerprint each time; there was no way to export or import it. The window has an *OMEMO device*
-  section (device ID, fingerprint, sessions, contacts' keys and their trust) with **Back up OMEMO…** and **Restore
-  OMEMO…**, also `--omemo-backup ADDRESS FILE` and `--omemo-restore ADDRESS FILE`. Both need Gajim
-  closed. The backup is the whole database with a header (account, device ID, fingerprint, schema
-  version) in a new `*.gajim-omemo.asc` file, encrypted with `gpg --symmetric` (AES-256, SHA-512 S2K,
-  65011712 iterations, as the key backups) and a passphrase pinentry asks for; it is refused while Gajim
-  is running or the database has an uncommitted journal or WAL. A restore first decrypts (GnuPG must
-  report `DECRYPTION_OKAY`; an unencrypted or foreign file is refused) and checks the account and the
-  database in memory (SQLite `integrity_check`, Gajim's `user_version` 12, the five tables and their
-  columns, no triggers or views, exactly one identity with a valid device ID and key sizes); only then
-  is the current database (and any `-wal`, `-shm`, `-journal`) renamed to
-  `omemo_<address>.db.before-import-<UTC time>` and the backup written to a temporary file, synced and
-  moved into place with mode 600. The profile now allows the app (not its gpg) to read and write
-  `omemo_*.db` and those files, still no other Gajim database, and to write new `*.gajim-omemo.asc` files
-  in `~/Documents` or under `/media`. A wrong passphrase now says so instead of GnuPG's "Bad session
-  key". Caveats: one device must not run on two computers at once, and a restored older backup may
-  not decrypt some messages until the sessions renew. Tested by `tests/test_gajim_omemo.py` (databases
-  made by Gajim's own OMEMO storage and session manager; a round trip read back by Gajim's storage keeps
-  the device ID, fingerprint and a contact's Verified trust; every refusal leaves the database
-  unchanged) and new lines in `tests/test_apparmor_gajim_keys.sh`. Not yet tested on a booted ISO.
 
 - **Prestium Translate** (`/usr/local/bin/prestium-translate`, *Accessories* menu after QR
   Generator, also listed under Office), offline English↔Russian translation and a style rewriter in one
