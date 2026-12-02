@@ -72,8 +72,8 @@ security and new features.
   onto them with the file manager.
 - **Network privacy:** MAC address spoofing with a guard against leaks of the real address,
   default-deny firewall that stays closed when stopped (and fails loudly if it can't close at boot;
-  *(2.1.2)* until it has loaded, only root may use loopback), no system DNS, IPv6 off (*(2.1.2)*
-  NetworkManager connections are kept on `ipv6.method=disabled`, and connection sharing is refused), no
+  *(2.1.2)* until it has loaded, only root may use loopback), no system DNS, IPv6 off (the firewall drops
+  all IPv6 on every interface; *(2.1.2)* NetworkManager's connection sharing is turned off again), no
   LAN access. Tor and i2pd can't reach Prestium's local services; *(2.1.2)* i2pd can't reach private,
   link-local, multicast or reserved addresses, Tor no multicast or reserved ones (bridges on your LAN
   still work). *(2.1.2)* Your programs can't reach the I2P console, the torrent client or The Lounge

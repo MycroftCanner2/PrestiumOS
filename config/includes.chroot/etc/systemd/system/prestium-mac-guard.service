@@ -4,7 +4,8 @@ Description=Prestium: keep the real MAC address off the network (NetworkManager 
 After=dbus.service NetworkManager.service
 BindsTo=NetworkManager.service
 # 2.1.2 (PRE-13 L2): no ConditionKernelCommandLine=!nomacspoof any more: with nomacspoof the guard
-# skips its MAC checks but still keeps connections off IPv6 and NetworkManager's shared mode
+# skips its MAC checks but still keeps connections out of NetworkManager's shared mode (IPv6 is the
+# firewall's job, not the guard's)
 
 [Service]
 Type=notify

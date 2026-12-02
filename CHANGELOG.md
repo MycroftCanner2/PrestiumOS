@@ -53,13 +53,34 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   established connections only; without the owner or state module the rule is missing and loopback
   stays closed (fail closed, reported). Test: `tests/test_firewall_early.sh`.
 
-- **No IPv6 and no connection sharing through NetworkManager (F-21).** `prestium-mac-guard` sets any
-  connection's `ipv6.method` back to `disabled` (NetworkManager fills in `auto` for a connection made
-  without an IPv6 setting, which turns IPv6 back on for the device), reapplied on an active device
-  (disconnected if that fails), and resets `shared` mode (DHCP server, forwarding, NAT for other
-  devices) with a disconnect and a safety flag, like a MAC change. NetworkManager adds no firewall rules
-  of its own (`firewall-backend=none`). With `nomacspoof` the guard now runs too and checks only these.
-  Tests: `tests/test_mac_guard_policy.py`, `tests/test_mac_guard_dbus.py`.
+- **No connection sharing through NetworkManager (F-21, amended).** `prestium-mac-guard` turns
+  `shared` mode (DHCP server, forwarding, NAT for other devices) off again in the connection's settings
+  and raises a safety flag. NetworkManager adds no firewall rules of its own (`firewall-backend=none`).
+  With `nomacspoof` the guard now runs too and checks only this. Tests: `tests/test_mac_guard_policy.py`,
+  `tests/test_mac_guard_dbus.py`.
+  - *Amended (the wired network didn't come up):* F-21 first had the guard also set every connection's
+    `ipv6.method` back to `disabled`, with an Update and a Reapply on the active device, and disconnect
+    the device when the Reapply failed; shared mode was reset with a disconnect too. At boot that hit
+    NetworkManager's own "Wired connection 1" (it has `ipv6.method=auto`) while it was still activating,
+    when NetworkManager can refuse a Reapply, and a device disconnected over D-Bus is not autoconnected
+    again: a booted build stayed off the wired network. The guard now does nothing with IPv6, and only a
+    MAC problem disconnects (unchanged: fail closed, the real address never reaches the network). A
+    connection with no MAC or sharing problem, the boot-time wired one included, is never written to,
+    reapplied or disconnected. Shared mode alone is fixed in the settings and reapplied; a Reapply refused
+    while the device is still activating is done again once it is activated, never a disconnect.
+    IPv6 stays blocked by the firewall: ip6tables (ferm's `domain ip6`, and `prestium-firewall-early`
+    before ferm loads and after it stops) has policy DROP on INPUT, OUTPUT and FORWARD for every
+    interface, including ones NetworkManager brings up later, and accepts only packets of an established
+    connection, which none can become. The sysctl turns IPv6 off by default, but NetworkManager turns it
+    back on for a device whose connection has `ipv6.method=auto`, so the firewall is the layer that
+    counts; NetworkManager ignores the `ipv6.method=disabled` line in its `conf.d` (not a supported
+    connection default; the comment now says so). No wired profile is shipped instead of NetworkManager's
+    own (one profile without an interface name is active on one device at a time, and
+    `no-auto-default=*` would leave other wired cards with none). The tests use a mocked NetworkManager
+    (python-dbusmock): a connection with IPv6 on, activating at boot, is left alone; shared mode on an
+    activating device is reapplied once it is activated, not disconnected; a MAC setting on an activating
+    device still disconnects; the firewall's IPv6 coverage is checked statically. The real
+    NetworkManager's Reapply and autoconnect behaviour has not been tested on a booted system.
 
 - **Nyx gets an allowlist at the Tor control filter (F-22).** onion-grater let Nyx GETINFO and GETCONF
   anything but a few address keys and subscribe to every event: for example `config-text`,
@@ -212,8 +233,8 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
     crafted image can't reach the btrfs, xfs, f2fs, hfsplus, squashfs or other large filesystem
     parsers. VeraCrypt volumes formatted FAT, exFAT, NTFS or ext still unlock and mount; a Btrfs- or
     XFS-formatted one, or such a USB drive, no longer mounts. NetworkManager's `settings.modify.*`
-    grants stay (nm-applet needs them to save a Wi-Fi network; prestium-mac-guard undoes MAC, IPv6 and
-    sharing changes) and are now explained in the rule.
+    grants stay (nm-applet needs them to save a Wi-Fi network; prestium-mac-guard undoes MAC and
+    sharing changes, and the firewall drops all IPv6) and are now explained in the rule.
   - "user" can no longer restart i2pd without a password: the polkit `manage-units` grant and the
     sudoers `systemctl restart i2pd` entry are gone (nothing used them; the I2P Connection Assistant
     restarts i2pd through prestium-i2p-mode after the broker's confirmation). The torrent launcher's
