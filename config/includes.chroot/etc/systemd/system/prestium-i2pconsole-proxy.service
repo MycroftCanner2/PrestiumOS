@@ -1,4 +1,4 @@
-# Prestium 2.1.1 (PRE-15): filtering proxy in front of the i2pd web console. The local-only Firefox
+# Prestium 2.1.2 (PRE-15): filtering proxy in front of the i2pd web console. The local-only Firefox
 # talks to 127.0.0.1:7071 only; this proxy alone may reach the console (127.0.0.1:7070, ferm) and read
 # its per-boot password, and it removes this computer's address from every page (see the script).
 [Unit]

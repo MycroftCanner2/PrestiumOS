@@ -10,7 +10,7 @@
 #           "outproxy": "acetone"|"stormycloud"|"custom", "custom": "http://NAME.i2p:PORT"}
 # What changes:
 #   tunnels.conf  inbound/outbound.length of every tunnel, the SOCKS outproxy tunnels socks-outproxy-*
-#                 included (2.1.1, PRE-13 M2: they stayed at 1 hop whatever the setting, with length
+#                 included (2.1.2, PRE-13 M2: they stayed at 1 hop whatever the setting, with length
 #                 variance 1; now they follow it, variance 0, like the other tunnels)
 #                 [Web Browser HTTP Proxy] outproxy (the 4444 browser proxy)
 #                 socks-outproxy-tcp/udp destination (local port 4500 never changes; a custom

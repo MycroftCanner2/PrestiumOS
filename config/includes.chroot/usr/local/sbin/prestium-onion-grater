@@ -19,14 +19,14 @@
 #                DEL_ONION, HS_DESC events, read-only status.
 #   tor-assistant python3 /usr/local/bin/prestium-tor-assistant (2.0): read-only bootstrap
 #                status (GETINFO status/bootstrap-phase etc.), STATUS_CLIENT/NOTICE events.
-#   nyx          python3 /usr/bin/nyx: read-only, a profile of its own (2.1.1, PRE-14; see "Nyx" below):
+#   nyx          python3 /usr/bin/nyx: read-only, a profile of its own (2.1.2, PRE-14; see "Nyx" below):
 #                GETINFO/GETCONF/event allowlists derived from Nyx 2.1.0 and stem 1.8 (what they send),
 #                SIGNAL NEWNYM only, and Tor's answers rewritten on the way back (NyxScrub): STREAM
 #                destinations, SOCKS isolation fields and onion addresses removed, hidden options
 #                dropped from CONF_CHANGED.
 # Anything else, and any process whose primary group is prestium-localweb or with a uid other than
 # "user"/root (and the status helpers' uids) is refused; the local-only Firefox runs as the system user
-# prestium-localweb since 2.1.1 (PRE-13 H1), so it is refused by uid as well.
+# prestium-localweb since 2.1.2 (PRE-13 H1), so it is refused by uid as well.
 import asyncio, binascii, grp, os, pwd, re, socket, struct, sys, syslog, unicodedata
 
 LISTEN = "/run/onion-grater/control"
@@ -94,7 +94,7 @@ GETINFO_TCA = [r"version", r"status/bootstrap-phase", r"status/circuit-establish
 # Nothing else: no events, no GETCONF, no signals.
 GETINFO_BOOT = [r"version", r"status/bootstrap-phase"]
 GETCONF_TCA = [r"UseBridges", r"ClientTransportPlugin", r"DisableNetwork"]
-# Nyx (2.1.1, PRE-14: a profile of its own; PRE-13 L3 made it a plain allowlist).
+# Nyx (2.1.2, PRE-14: a profile of its own; PRE-13 L3 made it a plain allowlist).
 #
 # Who this is for: onion-grater gives this profile to the system's /usr/bin/nyx started by "user", and any
 # program of "user" can start Nyx (in a terminal it reads the screen of) and so see whatever Nyx sees. So
@@ -544,7 +544,7 @@ def read_cookie():
 async def pump_tor_to_client(treader, cwriter, profile):
     sf = PROFILES[profile]["stream_filter"]
     rw = PROFILES[profile].get("rewrite")
-    rw = rw() if rw else None      # 2.1.1 (PRE-14): per-connection state (multi-line CONF_CHANGED)
+    rw = rw() if rw else None      # 2.1.2 (PRE-14): per-connection state (multi-line CONF_CHANGED)
     try:
         while True:
             line = await treader.readline()
@@ -606,7 +606,7 @@ async def handle(creader, cwriter):
             if fwd is not None:
                 twriter.write((fwd + "\r\n").encode()); await twriter.drain()
             else:
-                # 2.1.1 (PRE-14): each refusal once per connection (Nyx's config panel asks for every
+                # 2.1.2 (PRE-14): each refusal once per connection (Nyx's config panel asks for every
                 # option on every redraw; a hidden one would otherwise log a line each time)
                 word = line.split(None, 1)[0][:32]
                 # (at most 512 remembered per connection; past that every refusal is logged again)

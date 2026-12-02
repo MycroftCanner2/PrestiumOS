@@ -32,7 +32,7 @@ run "$T/badp" OUTPUT; rc=$?
 [ $rc != 0 ] && grep -q -- '-P OUTPUT DROP failed' "$T/err" && ok "failed -P: exit $rc" || bad "failed policy not reported (rc $rc)"
 grep -q -- '-A OUTPUT -o lo -m state --state ESTABLISHED -j ACCEPT' "$T/calls" && grep -q '^ip6tables-legacy -w -P FORWARD DROP' "$T/calls" \
   && ok "the remaining rules were still applied" || bad "stopped after the first failure"
-# 2.1.1 (PRE-13 L1): loopback output for root and established connections only, no blanket rule
+# 2.1.2 (PRE-13 L1): loopback output for root and established connections only, no blanket rule
 grep -q -- '-A OUTPUT -o lo -m owner --uid-owner 0 -j ACCEPT' "$T/calls" && ! grep -q -- '-A OUTPUT -o lo -j ACCEPT' "$T/calls" \
   && ok "loopback OUTPUT: root only (plus ESTABLISHED), no rule for every uid" || bad "loopback OUTPUT rules: $(grep -- '-A OUTPUT' "$T/calls")"
 # a stub whose -S still shows the old blanket rule must be reported

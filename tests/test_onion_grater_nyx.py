@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2.1.1: onion-grater's Nyx profile.
+"""2.1.2: onion-grater's Nyx profile.
 PRE-13 L3 made it an allowlist; PRE-14 made it a profile of its own, derived from what Nyx 2.1.0 and stem 1.8
 send: what Nyx's panels ask for passes, STREAM and CONF_CHANGED events are back (destinations scrubbed,
 hidden options dropped), SOCKS isolation fields and onion addresses are removed from what Tor answers,

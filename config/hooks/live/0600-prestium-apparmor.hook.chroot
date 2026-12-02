@@ -28,7 +28,7 @@ rm -f /etc/apparmor.d/usr.lib.libreoffice.program.soffice.bin /etc/apparmor.d/lo
 # 2.1 (late): Gajim OpenPGP Keys (prestium-gajim-keys) too
 # 2.1 (late): Prestium Translate (prestium-translate) and its engine's inner profile too
 # security review F-01: app-confine's D-Bus filter (prestium.xdg-dbus-proxy) too
-# 2.1.1 (PRE-15): the i2pd console's filtering proxy too
+# 2.1.2 (PRE-15): the i2pd console's filtering proxy too
 for p in usr.share.librewolf.librewolf torbrowser.Browser.firefox system_tor usr.bin.i2pd \
 	usr.bin.gajim usr.bin.onionshare usr.local.bin.feather usr.lib.libreoffice.program prestium.thelounge prestium.thelounge-tor \
 	opt.firefox.firefox usr.bin.claws-mail usr.local.sbin.prestium-onion-grater usr.local.sbin.prestium-i2pconsole-proxy \

@@ -2,7 +2,7 @@
 # Prestium: open i2pd's torrent client, optionally adding a magnet link or .torrent file.
 #   prestium-torrents [magnet:?...|file.torrent]
 # 2.0 r6: distinguish disabled (status file) from still-starting (no url yet).
-# 2.1.1 (PRE-13 H1): "user" can't reach the torrent client (127.0.0.1:7685) at all; only the
+# 2.1.2 (PRE-13 H1): "user" can't reach the torrent client (127.0.0.1:7685) at all; only the
 # local-only Firefox's user prestium-localweb can. Adding a torrent goes through the Wayland broker
 # (prestium-wl torrent-add: you confirm it in a dialog, the file is read as you, the RPC call is made
 # as prestium-localweb), and the client opens in the local-only Firefox (prestium-localfox torrents).

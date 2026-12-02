@@ -14,7 +14,7 @@ address) would make NetworkManager put the card's real address back. This root s
     with the permanent address as source, so data frames can't leak it even in the moment before
     (2) acts. (Wi-Fi management frames don't pass netfilter; (1) and (2) cover those.)
 
-2.1.1 (PRE-13 L2): it also keeps every connection off IPv6 and out of NetworkManager's "shared" mode:
+2.1.2 (PRE-13 L2): it also keeps every connection off IPv6 and out of NetworkManager's "shared" mode:
  4. a connection whose ipv6.method is anything but "disabled" (NetworkManager fills in "auto" for a
     connection made without an IPv6 setting, and "auto" turns IPv6 back on for the device, in spite of
     the sysctl) is quietly set back to "disabled" and reapplied on an active device (disconnected if
@@ -97,7 +97,7 @@ def _ctype(settings):
     return str((settings.get("connection") or {}).get("type") or "")
 
 def shared_violations(settings):
-    """2.1.1 (PRE-13 L2): (setting, reason) for each IP setting in NetworkManager's "shared" mode."""
+    """2.1.2 (PRE-13 L2): (setting, reason) for each IP setting in NetworkManager's "shared" mode."""
     out = []
     if _ctype(settings) in NO_IP_TYPES:
         return out
@@ -107,7 +107,7 @@ def shared_violations(settings):
     return out
 
 def ipv6_violations(settings):
-    """2.1.1 (PRE-13 L2): (setting, reason) when ipv6.method is set and not "disabled" ("shared" is
+    """2.1.2 (PRE-13 L2): (setting, reason) when ipv6.method is set and not "disabled" ("shared" is
     reported by shared_violations as well). A missing method means the configured default, disabled."""
     if _ctype(settings) in NO_IP_TYPES:
         return []
@@ -227,7 +227,7 @@ def landlock():
 
 def main():
     landlock()
-    # 2.1.1 (PRE-13 L2): with nomacspoof only the MAC checks are off; IPv6 and shared mode are still
+    # 2.1.2 (PRE-13 L2): with nomacspoof only the MAC checks are off; IPv6 and shared mode are still
     # enforced (the unit no longer has ConditionKernelCommandLine=!nomacspoof)
     macs = "nomacspoof" not in open(_test_env("PRESTIUM_CMDLINE", "/proc/cmdline")).read().split()
     if not macs:
@@ -296,7 +296,7 @@ def main():
                     pass
         full = repaired_variant(raw, secrets, macs=macs)
         if not bad:
-            # 2.1.1 (PRE-13 L2): IPv6 only (e.g. "auto", which NetworkManager fills in for a new
+            # 2.1.2 (PRE-13 L2): IPv6 only (e.g. "auto", which NetworkManager fills in for a new
             # connection): set back quietly, then reapplied on the device; disconnected if that fails
             try:
                 call(path, NM + ".Settings.Connection", "Update", GLib.Variant.new_tuple(full))
@@ -397,7 +397,7 @@ def _dict_of(v):
 def repaired_variant(raw, secrets=(), macs=True):
     """raw: a{sa{sv}} from GetSettings; secrets: a{sa{sv}} from GetSecrets. Returns the a{sa{sv}}
     to Update with: the same settings and secrets, with the MAC settings back to the default (unless
-    macs is False), IPv6 disabled and no shared mode (2.1.1, PRE-13 L2)."""
+    macs is False), IPv6 disabled and no shared mode (2.1.2, PRE-13 L2)."""
     from gi.repository import GLib
     full = {}
     for v in [raw] + list(secrets):

@@ -19,7 +19,7 @@
 # file, 0600; anything else (a symlink, a directory or FIFO, another owner) is refused, and umask 077
 # makes a missing one 0600 too. flock(2) works on any open file, so a lock file another user could
 # open would let that user hold i2pd's start (and Apply) up.
-# 2.1.1 (PRE-13 M1): "prestium-i2pd-port stop" is i2pd's ExecStopPost: it removes the port and console
+# 2.1.2 (PRE-13 M1): "prestium-i2pd-port stop" is i2pd's ExecStopPost: it removes the port and console
 # password files and reloads ferm (if ferm is running and the system is not shutting down), so the
 # inbound rule closes when i2pd stops. Before, the port stayed open until the next start, and a program
 # of the user could bind it and take connections from I2P peers. ferm.conf also drops anything sent from
@@ -141,7 +141,7 @@ chmod 0644 "$PF"
 mv -f "$PF" /run/prestium/i2pd.port
 CF=$(mktemp /run/prestium/.i2pd-console.pass.XXXXXX)
 printf '%s\n' "$CPASS" > "$CF"
-# 2.1.1 (PRE-13 H1): not readable by "user" (before: group user, 0640). 2.1.1 (PRE-15): readable by
+# 2.1.2 (PRE-13 H1): not readable by "user" (before: group user, 0640). 2.1.2 (PRE-15): readable by
 # the console filter's group only (prestium-i2pconsole-proxy signs in with it; the browser never
 # sees it). Without that group (an unfinished build), root only: the console stays closed.
 chown root:prestium-i2pconsole "$CF" 2>/dev/null || chown root:root "$CF"

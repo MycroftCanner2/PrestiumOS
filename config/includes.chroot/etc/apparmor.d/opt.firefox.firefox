@@ -2,13 +2,13 @@
 # pages (I2P console, I2P Torrents, The Lounge: IRC (I2P) and IRC (Tor)), ENFORCED. Those pages show
 # content from the I2P and Tor networks (torrent names, IRC messages), so the browser is confined like
 # LibreWolf: its own profile, no sudo or Prestium helpers, no Tor.
-# 2.1.1 (PRE-13 H1): it runs as the system user prestium-localweb (started by the Wayland broker as a
+# 2.1.2 (PRE-13 H1): it runs as the system user prestium-localweb (started by the Wayland broker as a
 # transient service with ProtectHome=yes), so its files are under /var/lib/prestium-localweb, it saves
 # to /var/lib/prestium-localweb-downloads (readable by "user"), and nothing in /home is visible to it
 # (the ~/Downloads, ~/Torrents and ~/I2P Browser rules of 2.1 are gone: add a .torrent from the file
 # manager, "Open With Torrents (I2P)", or "prestium-torrents FILE"). The firewall limits that uid to
 # 127.0.0.1 ports 7071, 7685, 9000 and 9010. Derived from the LibreWolf profile.
-# 2.1.1 (PRE-15): still nothing in /home. Its file picker is the broker's dialog (the chosen file is
+# 2.1.2 (PRE-15): still nothing in /home. Its file picker is the broker's dialog (the chosen file is
 # copied into @{lw}/picked/), its downloads are moved into ~/Downloads by the broker, and it talks
 # D-Bus only on its own private bus in /run/prestium-localfox/ (Firefox's remote, the small portal).
 # Not yet tested on a booted ISO.
@@ -59,19 +59,19 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   /usr/local/share/prestium-nssdb/** r,
   /{usr/,}bin/{sh,dash,bash,uname,expr,dirname,basename} rix,
 
-  # 2.1.1 (PRE-13 H1): its own home, /var/lib/prestium-localweb (0700): profiles/main (2.1.2 PRE-15: one
+  # 2.1.2 (PRE-13 H1): its own home, /var/lib/prestium-localweb (0700): profiles/main (2.1.2 PRE-15: one
   # profile for every page; see /usr/local/lib/prestium/prestium-localfox-start), the broker's one-off
   # pages in launch/, the file picker's picked/, caches
   owner @{lw}/ r,
   owner @{lw}/** rwk,
   deny @{lw}/**.so m,
   /etc/dconf/** r,   # 2.0 r17
-  # XDG_RUNTIME_DIR: the transient service's RuntimeDirectory (dconf, 2.1.1 PRE-15: its private bus)
+  # XDG_RUNTIME_DIR: the transient service's RuntimeDirectory (dconf, 2.1.2 PRE-15: its private bus)
   owner /run/prestium-localfox{,-*}/ rw,
   owner /run/prestium-localfox{,-*}/** rwk,
 
   # the only folder for saving files; "user" may read it (group user), never write; the broker moves
-  # finished files from it into ~/Downloads (2.1.1, PRE-15)
+  # finished files from it into ~/Downloads (2.1.2, PRE-15)
   owner /var/lib/prestium-localweb-downloads/ rw,
   owner /var/lib/prestium-localweb-downloads/* rwk,
 
@@ -143,7 +143,7 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   dbus (send, receive) bus=session path=/org/freedesktop/portal/desktop{,/**},
   dbus (send, receive) bus=session interface=org.freedesktop.DBus.Properties,
   dbus (send) bus=session interface=org.freedesktop.DBus.Introspectable,
-  # 2.1.1 (PRE-15): on its private bus (type session), Firefox's remote (new tabs in the one window)
+  # 2.1.2 (PRE-15): on its private bus (type session), Firefox's remote (new tabs in the one window)
   dbus (send) bus=session path=/org/freedesktop/DBus interface=org.freedesktop.DBus,
   dbus bind bus=session name=org.mozilla.**,
   dbus (send, receive) bus=session path=/org/mozilla/**,
@@ -161,7 +161,7 @@ profile prestium-localfox /opt/firefox/firefox{,-bin} {
   deny @{HOME}/.gnupg/** rw,
   deny @{HOME}/.ssh/** rw,
 
-  # 2.0 r10: a restricted Wayland socket only; 2.1.1 (PRE-13 H1): its own, for group prestium-localweb
+  # 2.0 r10: a restricted Wayland socket only; 2.1.2 (PRE-13 H1): its own, for group prestium-localweb
   # (see "localweb" in prestium-wl-broker)
   /run/prestium-wl/[0-9]*/localweb/apps rw,
   deny /run/prestium-wl/[0-9]*/apps rw,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prestium 2.1.1 (PRE-11): Gajim OpenPGP Keys backs up and restores an account's OMEMO device, Gajim
+"""Prestium 2.1.2 (PRE-11): Gajim OpenPGP Keys backs up and restores an account's OMEMO device, Gajim
 2.1's ~/.local/share/gajim/omemo_<JID>.db (device ID, identity key pair, prekeys, sessions, contacts'
 identity keys and trust). With the real gpg (loopback passphrase) in temporary homes, and the database
 made by Gajim's own OMEMOStorage and omemo_dr's session manager (in a separate Python: Gajim loads GTK 4):

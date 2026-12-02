@@ -5,7 +5,7 @@
 # The login token works once (2.1 review: The Lounge then gives the browser its own session and writes
 # the next token). It reaches a small page on The Lounge's own origin in the URL fragment (never sent
 # to the server or written to The Lounge's logs), which stores it where The Lounge looks for it.
-# 2.1.1 (PRE-13 H1): the Wayland broker (root) checks that the service runs and the token looks right,
+# 2.1.2 (PRE-13 H1): the Wayland broker (root) checks that the service runs and the token looks right,
 # writes the one-off page that forwards to the sign-in page in the local-only Firefox's own private
 # directory (user prestium-localweb, 0700; the page is deleted after two minutes) and starts the
 # browser as that user. The token is never in a command line.

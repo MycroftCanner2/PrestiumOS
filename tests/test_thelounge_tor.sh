@@ -168,7 +168,7 @@ grep -q 'tor: {name: "thelounge-tor", home: "/var/lib/thelounge-tor", template: 
 
 ## launcher, local-only Firefox, menu
 IRC=$I/usr/local/bin/prestium-irc
-# 2.1.1 (PRE-13 H1): prestium-irc only names the page; the broker checks the service and the token and
+# 2.1.2 (PRE-13 H1): prestium-irc only names the page; the broker checks the service and the token and
 # opens the one-off page in the local-only Firefox (run in tests/test_localweb_broker.py)
 grep -qxF '  tor) PAGE=irc-tor ;;' "$IRC" && ok "prestium-irc tor: page irc-tor" || bad "prestium-irc tor"
 B=$I/usr/local/sbin/prestium-wl-broker

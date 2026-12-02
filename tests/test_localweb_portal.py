@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""2.1.1 (PRE-15): the local-only Firefox's private bus and its small portal (prestium-localweb-portal),
+"""2.1.2 (PRE-15): the local-only Firefox's private bus and its small portal (prestium-localweb-portal),
 run for real: dbus-daemon with Prestium's bus.conf (its user replaced by the one running this test),
 the portal on it, and calls as GTK and Firefox make them: Settings (the desktop's look, dark mode),
 FileChooser.OpenFile (answered from a stand-in for the broker's picker socket; only a file under the

@@ -1,6 +1,6 @@
 // Prestium local-only Firefox (copied into the profile on every launch).
 // Firefox defaults otherwise; the firewall is what keeps this browser local.
-// 2.1.1 (PRE-15): the i2pd console through its filter (prestium-i2pconsole-proxy), which signs in itself
+// 2.1.2 (PRE-15): the i2pd console through its filter (prestium-i2pconsole-proxy), which signs in itself
 user_pref("browser.startup.homepage", "http://127.0.0.1:7071/");
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
@@ -39,19 +39,19 @@ user_pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", 
 user_pref("browser.messaging-system.whatsNewPanel.enabled", false);
 // Prestium 2.0 r19: no tabs in the title bar; the compositor draws the frame (minimise, maximise, close)
 user_pref("browser.tabs.inTitlebar", 0);
-// 2.1 (L-5): one download folder; 2.1.1 (PRE-13 H1): the browser runs as prestium-localweb and sees
-// no home folder: its own (AppArmor allows writing only there). 2.1.1 (PRE-15): the Wayland broker moves
+// 2.1 (L-5): one download folder; 2.1.2 (PRE-13 H1): the browser runs as prestium-localweb and sees
+// no home folder: its own (AppArmor allows writing only there). 2.1.2 (PRE-15): the Wayland broker moves
 // each finished download from there into ~/Downloads (Firefox's download list then shows it as moved).
 user_pref("browser.download.dir", "/var/lib/prestium-localweb-downloads");
 user_pref("browser.download.lastDir", "/var/lib/prestium-localweb-downloads");
 user_pref("browser.download.folderList", 2);
 user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.download.always_ask_before_handling_new_types", false);
-// 2.1.1 (PRE-15): one window; pages open as tabs of it (prestium-localfox-start)
+// 2.1.2 (PRE-15): one window; pages open as tabs of it (prestium-localfox-start)
 user_pref("browser.link.open_newwindow", 3);
 user_pref("browser.link.open_newwindow.restriction", 0);
 user_pref("browser.tabs.warnOnClose", false);
-// 2.1.1 (PRE-15): the file picker and the desktop's look come from the browser's own small portal on its
+// 2.1.2 (PRE-15): the file picker and the desktop's look come from the browser's own small portal on its
 // private bus (prestium-localweb-portal): the picker is a dialog the broker shows as the user, and only
 // the chosen file is copied for this browser
 user_pref("widget.use-xdg-desktop-portal.file-picker", 1);
@@ -60,7 +60,7 @@ user_pref("widget.use-xdg-desktop-portal.mime-handler", 0);
 user_pref("widget.use-xdg-desktop-portal.open-uri", 0);
 user_pref("widget.use-xdg-desktop-portal.location", 0);
 user_pref("layout.css.prefers-color-scheme.content-override", 2);
-// 2.1.1 (PRE-15): desktop notifications (The Lounge) as Firefox's own small windows: no notification
+// 2.1.2 (PRE-15): desktop notifications (The Lounge) as Firefox's own small windows: no notification
 // service over D-Bus is reachable from this browser. Only The Lounge may show them (policies.json).
 user_pref("alerts.useSystemBackend", false);
 user_pref("media.hardwaremediakeys.enabled", false);

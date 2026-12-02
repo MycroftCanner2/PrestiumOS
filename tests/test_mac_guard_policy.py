@@ -73,7 +73,7 @@ class Policy(unittest.TestCase):
         # and it can be wrapped as Update's argument
         GLib.Variant.new_tuple(g.repaired_variant(raw, [sec]))
 
-    # 2.1.1 (PRE-13 L2): IPv6 and NetworkManager's shared mode
+    # 2.1.2 (PRE-13 L2): IPv6 and NetworkManager's shared mode
     def test_ip_policy(self):
         self.assertEqual(g.ipv6_violations({"ipv6": {"method": "disabled"}}), [])
         self.assertEqual(g.ipv6_violations({"connection": {"type": "802-3-ethernet"}}), [])   # default: disabled

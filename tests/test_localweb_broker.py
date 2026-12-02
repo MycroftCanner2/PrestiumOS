@@ -1,11 +1,11 @@
 #!/usr/bin/python3
-"""2.1.1 (PRE-13 H1): the local-only Firefox runs as the system user prestium-localweb, started by the
+"""2.1.2 (PRE-13 H1): the local-only Firefox runs as the system user prestium-localweb, started by the
 Wayland broker; "user" is not in group prestium-localweb any more, so no program of the user can
 "sg prestium-localweb" to reach the i2pd console (with the public address), the torrent RPC or The
 Lounge. Runs the broker's localweb and torrent-add code with stubs (no compositor, no root, no
 systemd: the broker's TOR_RUNNER is "" in tests, so the transient-service options are only checked
 in the source), and checks the static parts: hook, firewall, password file, AppArmor, policies.
-2.1.1 (PRE-15): one window (the console through its filter on 7071, no password in the browser), the
+2.1.2 (PRE-15): one window (the console through its filter on 7071, no password in the browser), the
 desktop's look, the broker's file picker (only the chosen file is copied, only for prestium-localweb)
 and the download mover (finished files into ~/Downloads, never over a file, never through a link)."""
 import json, os, pwd, re, runpy, stat, subprocess, tempfile, threading, time
@@ -259,7 +259,7 @@ for body in ({"base": "http://127.0.0.1:7070/AbCdEf0123/", "arguments": {"filena
     p = subprocess.run(["python3", "-I", H2], input=json.dumps(body), capture_output=True, text=True, timeout=10)
     check(p.returncode == 2 and "invalid request" in p.stdout, "RPC helper refuses %s" % body)
 
-# ---------------------------------------------------------------- 2.1.1 (PRE-15): the file picker
+# ---------------------------------------------------------------- 2.1.2 (PRE-15): the file picker
 import socket
 s.lw_picker = os.path.join(T, "picker")
 def ask(line, user=None):
@@ -305,7 +305,7 @@ check(g["safe_file_name"]("/x/.hidden") == "hidden" and g["safe_file_name"]("/x/
       and g["safe_file_name"]("/x/" + "a" * 300).startswith("a") and len(g["safe_file_name"]("/x/" + "a" * 300)) == 120,
       "file names: no leading dot, no control or shell characters, at most 120 bytes")
 
-# ---------------------------------------------------------------- 2.1.1 (PRE-15): downloads
+# ---------------------------------------------------------------- 2.1.2 (PRE-15): downloads
 DL = os.path.join(T, "dropbox"); os.makedirs(DL); g["LOCALWEB_DOWNLOADS"] = DL
 sweep = g["sweep_downloads"]; seen = {}
 def put(n, data=b"data", age=10):
