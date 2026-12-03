@@ -11,10 +11,13 @@
 #   pinned or newest, is written to the staged resolved.txt, which build.sh copies into the manifest.
 #   2.1: Prestium Translate: bergamot-translator's source (pinned commit, submodules, one pinned tar) and
 #   Mozilla's en->ru/ru->en models (signed Remote Settings records + pins; scripts/translate-models.py)
-#   It also stages a signature-checked I2P reseed file into config/includes.chroot/var/lib/i2pd/: the
-#   repo-shipped i2pseeds.su3 is used first (signature-checked; age only warns, refresh it in git when it
-#   gets old); without it, a StormyCloud download (a verified download under 24 h old is reused) is the fallback.
-# Needs: curl gpg gpgv git sha256sum unzip npm python3 openssl dpkg-deb (the host's npm only runs "npm ci --ignore-scripts": pure JS,
+#   It also stages an I2P reseed file into config/includes.chroot/var/lib/i2pd/. 2.1.2: first from
+#   checki2p.com (scripts/reseed-checki2p.sh: StormyCloud's, else reseed2.i2p.net's, each only if
+#   checki2p.com's status says "online"; status-checked and format-checked only, NOT signature-verified
+#   by the build); if neither is available, the repo-shipped i2pseeds.su3 (signature-checked as before;
+#   age only warns, refresh it in git when it gets old); without that, a StormyCloud download (a verified
+#   download under 24 h old is reused). PRESTIUM_RESEED_CHECKI2P=0 skips checki2p.com.
+# Needs: curl jq gpg gpgv git sha256sum unzip npm python3 openssl dpkg-deb (the host's npm only runs "npm ci --ignore-scripts": pure JS,
 # architecture-independent). Every registry tarball is checked against the lockfile's sha512 integrity; the one git
 # dependency (irc-framework, pinned to a commit, no integrity in the lockfile) is installed from a "git archive" tarball
 # of IRC_FRAMEWORK_COMMIT with a pinned SHA-256, and checked file by file against a git checkout of that commit.
@@ -296,6 +299,12 @@ echo "$BERGAMOT_TAR_SHA256  bergamot-translator.tar" >> "$TRW/SHA256SUMS"
 # verified download is kept in the cache and reused, re-verified, when it was downloaded less than
 # PRESTIUM_RESEED_REUSE_HOURS ago (default 24; 0 always downloads). If a download fails, a cached copy is
 # used only if its signed version is at most 3 days old. Otherwise the build stops, as before.
+# 2.1.2: before all of that, checki2p.com (scripts/reseed-checki2p.sh). Its file is NOT signature-checked
+# here (by choice: only checki2p.com's status, then a format sanity check that keeps an error page or a
+# truncated file out); i2pd checks it when it reseeds at boot ([reseed] verify = true: i2pd 3.0.0's
+# Reseeder::ProcessSU3Stream refuses an su3 whose signer has no certificate in its reseed certificate
+# directory or whose signature does not match). The repo file and the StormyCloud download below keep
+# their signature check unchanged.
 SU3=$TOP/config/includes.chroot/var/lib/i2pd/stormycloud-i2pseeds.su3
 SU3LOCAL=$TOP/i2pseeds.su3
 SU3URL=https://reseed.stormycloud.org/i2pseeds.su3
@@ -307,9 +316,20 @@ su3okw(){ python3 "$SU3V" "$1" --warn-only-age --signers "$SU3SIGNERS" "$TOP/thi
 REUSE_H=${PRESTIUM_RESEED_REUSE_HOURS:-24}
 case "$REUSE_H" in ''|*[!0-9]*) echo "ERROR: PRESTIUM_RESEED_REUSE_HOURS must be a whole number"; exit 1;; esac
 rm -f "$SU3" "$SU3.part"
-SU3STRICT=1
-if [ -s "$SU3LOCAL" ]; then
-  echo "OK RESEED using the repo-shipped i2pseeds.su3"
+SU3STRICT=1; SU3FROM=
+case "${PRESTIUM_RESEED_CHECKI2P:-1}" in 0|1) ;; *) echo "ERROR: PRESTIUM_RESEED_CHECKI2P must be 0 or 1"; exit 1;; esac
+if [ "${PRESTIUM_RESEED_CHECKI2P:-1}" = 0 ]; then
+  echo "RESEED checki2p.com skipped (PRESTIUM_RESEED_CHECKI2P=0)"
+else
+  CK=$(bash "$TOP/scripts/reseed-checki2p.sh" "$SU3.part") && SU3FROM=$(sed -n 's/^SOURCE //p' <<< "$CK" | tail -n 1)
+  printf '%s\n' "$CK"
+fi
+if [ -n "$SU3FROM" ] && [ -s "$SU3.part" ]; then
+  echo "OK RESEED using checki2p.com's copy of ${SU3FROM%% *} (status-checked and format-checked only; NOT signature-verified by the build)"
+  SU3STRICT=none
+elif [ -s "$SU3LOCAL" ]; then
+  rm -f "$SU3.part"
+  echo "OK RESEED no checki2p.com file; using the repo-shipped i2pseeds.su3 (signature-checked below)"
   cp "$SU3LOCAL" "$SU3.part"
   SU3STRICT=0
 elif [ "$REUSE_H" -gt 0 ] && [ -s "$SU3C" ] && [ -n "$(find "$SU3C" -mmin -$((REUSE_H * 60)))" ] && su3ok "$SU3C" 14; then
@@ -331,10 +351,15 @@ else
     fi
   fi
 fi
-if [ "$SU3STRICT" = 1 ]; then
+if [ "$SU3STRICT" = none ]; then
+  echo "WARN RESEED the staged reseed file comes from checki2p.com and was NOT signature-verified by the build"
+  SU3INFO="checki2p:${SU3FROM%% *} $(sha "$SU3.part") status-checked and format-checked only, NOT signature-verified by the build"
+elif [ "$SU3STRICT" = 1 ]; then
   su3ok "$SU3.part" 14 || { rm -f "$SU3.part"; echo "ERROR: I2P reseed file failed verification"; exit 1; }
+  SU3INFO="stormycloud-download $(sha "$SU3.part") signature-checked (verify-su3)"
 else
   su3okw "$SU3.part" || { rm -f "$SU3.part"; echo "ERROR: repo-shipped i2pseeds.su3 failed verification"; exit 1; }
+  SU3INFO="repo-i2pseeds.su3 $(sha "$SU3.part") signature-checked (verify-su3)"
 fi
 chmod 644 "$SU3.part"; mv -f "$SU3.part" "$SU3"
 
@@ -349,6 +374,7 @@ cp "$UBW/ublock-origin.xpi" "$S/ublock-origin.xpi"; echo "$UB_VERSION $UB_SHA256
   echo "feather $FEATHER_VERSION $FEATHER_SHA256 $([ "$FEATHER_LATEST" = 1 ] && echo "newest (signature, floor $FEATHER_MIN_VERSION)" || echo pinned)"
   echo "ublock-origin $UB_VERSION $UB_SHA256 $([ "$UBLOCK_VERSION" = latest ] && echo "newest (Mozilla signature, floor $UBLOCK_MIN_VERSION)" || echo pinned)"
   echo "i2pd $I2PD_DEB_VERSION $I2PD_SHA256 pinned (SHA-256 only: PurpleI2P publishes no signature)"
+  echo "i2p-reseed $SU3INFO"
 } > "$S/resolved.txt"
 cp "$TOP/scripts/amo-latest.py" "$TOP/thirdparty/keys/mozilla-amo-root.pem" "$S/"
 # Prestium Translate: the source tar, the engine's own source (in this repository), the models, and the

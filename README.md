@@ -34,7 +34,10 @@ security and new features.
   publisher's signature, in a keyring holding only that publisher's key, and a pinned SHA-256 (Tor
   Browser and Feather: the newest signed release at build time, no older than a pinned minimum; uBlock
   Origin: the newest Mozilla-signed release on addons.mozilla.org at build time). The I2P reseed
-  file ships in this repository (`i2pseeds.su3`) and is signature-checked at every build.
+  file is checki2p.com's copy of StormyCloud's (else reseed2.i2p.net's), taken only when checki2p.com
+  reports the server online; the build does not check its signature (i2pd does, before using it). If
+  neither is available, the build uses the copy in this repository (`i2pseeds.su3`), which it
+  signature-checks.
 - **Wayland desktop** (labwc, waybar, swaylock, mako) with a restricted Wayland socket for apps:
   no screen capture, input injection or window snooping. A root broker keeps the full socket away from
   apps. The look is stock Adwaita light (GTK 2, 3 and 4, Qt through adwaita-qt, KDE apps), with a black
@@ -513,7 +516,7 @@ went into it.
 
 - `auto/`, `config/`, `build.sh`, `scripts/`, `thirdparty/`: the live-build configuration
   (see [BUILDING.md](BUILDING.md)); `thirdparty/` holds the pinned versions, hashes and publisher keys.
-- `i2pseeds.su3`: the signed I2P reseed file the build ships.
+- `i2pseeds.su3`: the signed I2P reseed file the build falls back to (signature-checked) when checki2p.com has none.
 - `Prestium-2.1.1-quick_qubes-amd64.iso.torrent`: the torrent for the 2.1.1 quick_qubes ISO, the current
   release (see Verify a download). There is no torrent for 2.1.2 yet.
 - `tests/`: checks for the boot chain (dm-verity, boot menu lock, command line policy, Secure Boot),

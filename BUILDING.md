@@ -31,7 +31,7 @@ package set, the archive areas and the output names differ, as described below.
 A Debian 13 host (a VM is fine) with about 25 GB free and root access:
 
     sudo apt install live-build debootstrap squashfs-tools xorriso mtools dosfstools \
-        curl gnupg gpgv git unzip npm python3 openssl cryptsetup-bin sbsigntool
+        curl jq gnupg gpgv git unzip npm python3 openssl cryptsetup-bin sbsigntool
 
 On a host that is not amd64 (e.g. arm64), also install `qemu-user-static` and make sure
 `/proc/sys/fs/binfmt_misc/qemu-x86_64` exists with flag `F`. The amd64 chroot then runs emulated,
@@ -61,9 +61,22 @@ which works but is several times slower.
    `thirdparty/keys/mozilla-amo-root.pem` with the add-on id as signer, every file against
    `META-INF/manifest.mf`, the manifest's id and version; any failure stops the build, there is no
    committed fallback), which hook 0200 checks again (and its `strict_min_version` against Tor
-   Browser's and LibreWolf's Firefox versions) and installs for both browsers and their opt-overlay; it also stages an I2P reseed file — the repo-shipped `i2pseeds.su3` first (see CHANGELOG), checks it with
-   `config/includes.chroot/usr/local/lib/prestium/verify-su3` (SU3 format, RSA-4096/SHA-512 signature against `thirdparty/keys/reseed/`,
-   at most 14 days old for downloads; the repo-shipped `i2pseeds.su3` is the primary source and its age only warns) and puts it at `config/includes.chroot/var/lib/i2pd/stormycloud-i2pseeds.su3`;
+   Browser's and LibreWolf's Firefox versions) and installs for both browsers and their opt-overlay; it also stages an I2P reseed file at `config/includes.chroot/var/lib/i2pd/stormycloud-i2pseeds.su3` (2.1.2):
+   - first from checki2p.com (`scripts/reseed-checki2p.sh`): it asks `https://checki2p.com/api/reseed-status/reseed.stormycloud.org`
+     (read with `jq`; only `"status": "online"` counts, and a failed or timed-out request, an answer that is not JSON or
+     does not list the server counts as unavailable) and then downloads
+     `https://checki2p.com/api/download/reseed_stormycloud_org.su3`; if StormyCloud is unavailable, or its download fails or
+     is not an SU3 reseed file, the same for `reseed2.i2p.net` (`reseed2_i2p_net.su3`). This file is **NOT signature-verified
+     by the build** (by choice: only checki2p.com's status, then a format sanity check: SU3 magic `I2Psu3`, zip of reseed
+     data, a size of 20 kB to 5 MB that matches the header, so an error page or a truncated download is not shipped). i2pd
+     itself checks the signature when it reseeds at boot (`[reseed] verify = true`; in i2pd 3.0.0's source an su3 whose
+     signer has no certificate in i2pd's reseed certificate directory, or whose signature does not match, is refused, so a
+     bad file means no reseed, not bad routers; not tried on a booted ISO with a checki2p.com file);
+   - if neither is available (or `jq` is missing, which is reported as a warning, or `PRESTIUM_RESEED_CHECKI2P=0`), the
+     repo-shipped `i2pseeds.su3`, checked as before with `config/includes.chroot/usr/local/lib/prestium/verify-su3` (SU3
+     format, RSA-4096/SHA-512 signature against `thirdparty/keys/reseed/`; its age only warns);
+   - without that file, a StormyCloud download (signature-checked, at most 14 days old).
+   The build log and the manifest (`third_party_resolved: i2p-reseed …`) say which source was used;
    (2.1: the image also ships copies of `thirdparty/keys/torbrowser.asc` and `mozilla.asc` in
    `/usr/share/prestium/keys/` and of `scripts/sigcheck.sh` in `/usr/local/lib/prestium/` for the
    Browser Updater, and keeps `/usr/share/prestium/opt-overlay`; when a key or `sigcheck.sh` changes,

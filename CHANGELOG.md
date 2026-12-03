@@ -416,6 +416,38 @@ adds a backup of Gajim's OMEMO device. These entries were in the 2.1.1 section b
   real Tor, and how foot draws the banner and the wordmark).
 
 ### Build
+- **The I2P reseed file comes from checki2p.com first; the repo's `i2pseeds.su3` is the fallback.**
+  `scripts/fetch-thirdparty.sh` now calls the new `scripts/reseed-checki2p.sh` before anything else: it
+  asks `https://checki2p.com/api/reseed-status/reseed.stormycloud.org` (curl over HTTPS only, 15 s to
+  connect, 30 s in all; the JSON read with `jq`) and, only if that lists the server with
+  `"status": "online"`, downloads `https://checki2p.com/api/download/reseed_stormycloud_org.su3`; if
+  StormyCloud is unavailable (any other status, the server not listed, a failed or timed-out request,
+  an answer that is not JSON) or its download fails or is not a reseed file, it does the same for
+  `reseed2.i2p.net` (`reseed2_i2p_net.su3`, the `download_url` checki2p.com gives for it). If neither
+  gives a file, the build uses the repo's `i2pseeds.su3`, signature-checked by `verify-su3` exactly as
+  before (signer, RSA-4096/SHA-512 against `thirdparty/keys/reseed/`, routerInfos; its age only
+  warns), and without that file the StormyCloud download (signature-checked, at most 14 days old) as
+  before; a repo file that fails its check still stops the build. **The checki2p.com file is NOT
+  signature-verified by the build**, by choice (only checki2p.com's status). A format sanity check,
+  which is not a signature check, keeps an HTML error page, an empty or truncated answer or another kind
+  of file out of the image and moves on to the next source: SU3 magic `I2Psu3`, format 0, a zip of
+  reseed data, 20 kB to 5 MB, the header's lengths matching the size, a zip after the header. i2pd
+  itself checks the signature when it reseeds at boot: `i2pd.conf` has `[reseed] verify = true`, and
+  i2pd 3.0.0's `Reseeder::ProcessSU3Stream` (read in its source) refuses an su3 whose signer has no
+  certificate in its reseed certificate directory or whose signature does not match, so a bad file
+  would mean no reseed rather than bad routers; this was not tried on a booted ISO. On 2026-12-03 both
+  checki2p.com files were signed by signers that i2pd 3.0.0 ships certificates for (StormyCloud's by
+  admin@stormycloud.org, reseed2.i2p.net's by echelon3@mail.i2p). The build log says which source was
+  used, and that a checki2p.com file is not signature-verified; the manifest gets a
+  `third_party_resolved: i2p-reseed …` line with the source and SHA-256. Without `jq` the build warns
+  and uses the repo file (it never skips the status check); `PRESTIUM_RESEED_CHECKI2P=0` skips
+  checki2p.com. `jq` is added to the build host's packages in BUILDING.md; the README and the
+  `i2pd.conf` comments say where the file now comes from. Tests: `tests/test_reseed_checki2p.sh`
+  (offline: a stub curl plays checki2p.com, fetch-thirdparty.sh's own reseed code runs with the real
+  `verify-su3`, certificates and `i2pseeds.su3`: StormyCloud online; offline then reseed2.i2p.net;
+  both offline; HTML, truncated and failed downloads; invalid JSON, another server's entry, odd status
+  values; curl failing; jq missing; the opt-out; a tampered repo file still stopping the build; the
+  wording).
 - **Version 2.1.2.** Hook 0400 (os-release `VERSION_ID`, `/etc/issue`, the boot menu labels, here
   "Prestium 2.1.2 quick_qubes, VM only"),
   `config/common` and `auto/config` image name, `build.sh` ISO name, BUILDING.md and the README say
