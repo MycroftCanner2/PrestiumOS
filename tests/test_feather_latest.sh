@@ -55,7 +55,12 @@ grep -q 'browser_download_url' "$L" && bad "a URL is read from GitHub's answer" 
 grep -q '^FEATHER_VERSION=${PRESTIUM_FEATHER_VERSION:-latest}$' "$V" && grep -q '^FEATHER_SHA256=${PRESTIUM_FEATHER_SHA256:-}$' "$V" \
   && ok "versions.sh: latest by default, pin by env or edit" || bad "FEATHER_VERSION default"
 grep -qE '^FEATHER_MIN_VERSION=2\.9\.1 ' "$V" && ok "versions.sh: minimum 2.9.1" || bad "FEATHER_MIN_VERSION"
-awk '/^# Feather \(Monero wallet/,/^# i2pd:/' "$F" > "$T/fb"
+{
+  awk '/^# Feather \(Monero wallet/{p=1} /^TBF=/{p=0} p{print}' "$F"
+  awk '/^download_feather\(\) /{p=1} p{print} p && /^}$/{exit}' "$F"
+  echo 'download_feather'
+  awk '/^# Feather: verified/{p=1} /^# i2pd:/{p=0} p{print}' "$F"
+} > "$T/fb"
 grep -q 'get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF $FEF' "$T/fb" \
   && grep -q 'get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF.asc $FEF.asc' "$T/fb" \
   && ok "zip and .asc from GitHub releases" || bad "download URLs"
