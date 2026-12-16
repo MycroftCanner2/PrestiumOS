@@ -37,6 +37,10 @@ which works but is several times slower.
     cd PrestiumOS
     sudo ./build.sh
 
+The Tor Browser, Firefox, Node.js, Feather, and i2pd downloads run in parallel.
+The same files are verified before staging. Set `PRESTIUM_FETCH_PARALLEL=0` to
+download them in series when diagnosing a connection problem.
+
 `build.sh`:
 
 1. runs `scripts/fetch-thirdparty.sh`: downloads Tor Browser, Firefox, Node.js, Feather (zip and `.asc`

@@ -205,19 +205,21 @@ run_lb source   # no-op unless sources are enabled (same stages as "lb build")
 # whether that happened in this run. The old "ls -t" glob also matched $OUT itself and older images.
 ISO=
 for f in Prestium-2.1.2-amd64.hybrid.iso live-image-amd64.hybrid.iso; do [ -f "$f" ] && { ISO=$f; break; }; done
+# Hash the same output once for provenance, its sidecar, and the release checksum list.
 if [ -n "$ISO" ] && [ -e .build/binary_iso ]; then
 	# made in this run, or by an earlier run of this same tree (source checked above) that stopped before this step
 	mv -f "$ISO" "$OUT"
-	sha256sum "$OUT" > "$OUT.sha256"
-	{ echo "$SRC_TREE"; cut -c1-64 "$OUT.sha256"; } > .build/prestium-image
-elif [ -e .build/binary_iso ] && [ ! .build/binary_iso -nt "$STAMP" ] && [ -f "$OUT" ] && [ -f .build/prestium-image ] && \
-     [ "$(sed -n 1p .build/prestium-image)" = "$SRC_TREE" ] && \
-     [ "$(sed -n 2p .build/prestium-image)" = "$(sha256sum "$OUT" | cut -c1-64)" ]; then
+	ISO_SUM=$(sha256sum "$OUT")
+	{ echo "$SRC_TREE"; echo "${ISO_SUM%% *}"; } > .build/prestium-image
+elif [ -e .build/binary_iso ] && [ ! .build/binary_iso -nt "$STAMP" ] && [ -f "$OUT" ] && [ -f .build/prestium-image ] &&
+     [ "$(sed -n 1p .build/prestium-image)" = "$SRC_TREE" ]; then
+	ISO_SUM=$(sha256sum "$OUT")
+	[ "$(sed -n 2p .build/prestium-image)" = "${ISO_SUM%% *}" ] || { echo "$OUT does not match this tree's recorded SHA-256"; exit 1; }
 	echo "live-build's binary stage was already done in this tree: $OUT is the image it made (source $SRC_TREE)"
-	sha256sum "$OUT" > "$OUT.sha256"
 else
 	echo "no ISO produced by this run (a finished tree with no record of its image? run sudo ./build.sh --clean)"; exit 1
 fi
+printf '%s\n' "$ISO_SUM" > "$OUT.sha256"
 cat "$OUT.sha256"
 
 # 5. 2.1 (security audit): release files. SHA256SUMS (the ISO and its manifest) is what a release is
@@ -236,7 +238,7 @@ for f in live-image-amd64.packages chroot.packages.live; do [ -s "$f" ] && { cp 
 {
 	echo "# Prestium image manifest (written by build.sh)"
 	echo "image: $OUT"
-	echo "image_sha256: $(cut -c1-64 "$OUT.sha256")"
+	echo "image_sha256: ${ISO_SUM%% *}"
 	echo "image_bytes: $(stat -c %s "$OUT")"
 	echo "build_date_utc: $(date -u -d "@$(cat chroot/usr/share/prestium/build-date 2>/dev/null || date -u +%s)" '+%Y-%m-%dT%H:%M:%SZ')"
 	echo "source_commit: $SRC_NOW$(git diff --quiet HEAD 2>/dev/null || echo ' (with local changes)')"
@@ -255,6 +257,9 @@ for f in live-image-amd64.packages chroot.packages.live; do [ -s "$f" ] && { cp 
 	sed 's/^/third_party_resolved: /' "$TP/resolved.txt" 2>/dev/null || echo "third_party_resolved: unknown"
 	echo "apt (installed at build time, signed repositories): tor $(chroot chroot dpkg-query -W -f '${Version}' tor 2>/dev/null), i2pd $(chroot chroot dpkg-query -W -f '${Version}' i2pd 2>/dev/null), librewolf $(chroot chroot dpkg-query -W -f '${Version}' librewolf 2>/dev/null)"
 } > "$MAN"
-sha256sum "$OUT" "$MAN" "$ROOTHASH" $( [ -s "$PKGS" ] && echo "$PKGS" ) > SHA256SUMS
+{
+	printf '%s\n' "$ISO_SUM"
+	sha256sum "$MAN" "$ROOTHASH" $( [ -s "$PKGS" ] && echo "$PKGS" )
+} > SHA256SUMS
 rm -f SHA256SUMS.asc     # an old signature never covers a new build
 echo "release files: SHA256SUMS $MAN $ROOTHASH ${PKGS} (sign with: scripts/sign-release.sh KEYID)"

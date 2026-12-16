@@ -71,9 +71,64 @@ else
   tb_version_ok "$TB_VERSION" || { echo "ERROR: bad TB_VERSION '$TB_VERSION'"; exit 1; }
   tb_version_ge "$TB_VERSION" "$TB_MIN_VERSION" || { echo "ERROR: TB_VERSION $TB_VERSION is older than TB_MIN_VERSION $TB_MIN_VERSION"; exit 1; }
 fi
+# Feather (Monero wallet; 2.1: the newest GitHub release unless versions.sh or PRESTIUM_FEATHER_VERSION pins one)
+. "$TOP/scripts/feather-latest.sh"
+if [ "$FEATHER_VERSION" = latest ]; then
+  FEATHER_VERSION=$(feather_latest) || exit 1
+  FEATHER_LATEST=1; echo "Feather: newest release is $FEATHER_VERSION"
+else
+  FEATHER_LATEST=0
+  feather_version_ok "$FEATHER_VERSION" || { echo "ERROR: bad FEATHER_VERSION '$FEATHER_VERSION'"; exit 1; }
+  feather_version_ge "$FEATHER_VERSION" "$FEATHER_MIN_VERSION" || { echo "ERROR: FEATHER_VERSION $FEATHER_VERSION is older than FEATHER_MIN_VERSION $FEATHER_MIN_VERSION"; exit 1; }
+fi
+FEF=feather-$FEATHER_VERSION-linux.zip
 TBF=tor-browser-linux-x86_64-$TB_VERSION.tar.xz
-get https://dist.torproject.org/torbrowser/$TB_VERSION/$TBF $TBF
-get https://dist.torproject.org/torbrowser/$TB_VERSION/$TBF.asc $TBF.asc
+FFF=firefox-$FF_VERSION.tar.xz
+NF=node-$NODE_VERSION-linux-x64.tar.xz
+I2PDF=i2pd_${I2PD_DEB_VERSION}_amd64.deb
+case "$I2PD_DEB_VERSION" in "$I2PD_VERSION"-*) ;; *) echo "ERROR: I2PD_DEB_VERSION $I2PD_DEB_VERSION is not a build of I2PD_VERSION $I2PD_VERSION"; exit 1;; esac
+
+# Independent origins/assets can download together. Each job owns distinct cache files.
+# Keep the outer cache lock and wait for every job before any verification or staging.
+download_tor() {
+  get https://dist.torproject.org/torbrowser/$TB_VERSION/$TBF $TBF || return
+  get https://dist.torproject.org/torbrowser/$TB_VERSION/$TBF.asc $TBF.asc || return
+}
+download_firefox() {
+  get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/SHA256SUMS ff-$FF_VERSION.SHA256SUMS || return
+  get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/SHA256SUMS.asc ff-$FF_VERSION.SHA256SUMS.asc || return
+  get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/linux-x86_64/en-US/$FFF $FFF || return
+}
+download_node() {
+  get https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt.asc node-$NODE_VERSION.SHASUMS256.txt.asc || return
+  get https://nodejs.org/dist/$NODE_VERSION/$NF $NF || return
+}
+download_feather() {
+  get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF $FEF || return
+  get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF.asc $FEF.asc || return
+}
+download_i2pd() {
+  get https://github.com/PurpleI2P/i2pd/releases/download/$I2PD_VERSION/$I2PDF $I2PDF || return
+}
+download_assets() {
+  local job pid failed=0
+  local -a pids=()
+  for job in download_tor download_firefox download_node download_feather download_i2pd; do
+    if [ "${PRESTIUM_FETCH_PARALLEL:-1}" = 0 ]; then
+      "$job" || return
+    else
+      "$job" &
+      pids+=("$!")
+    fi
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  return "$failed"
+}
+download_assets || { echo "ERROR: a third-party asset download failed"; exit 1; }
+
+# Tor Browser: verify the downloaded release before staging
 # 2.1 audit: verify, hash and stage one private copy (the shared cache can change between reads)
 TBW=$GNUPGHOME/tb; mkdir -m 700 "$TBW"; cp "$C/$TBF" "$TBW/$TBF"; cp "$C/$TBF.asc" "$TBW/$TBF.asc"
 sigok "$TBW/$TBF.asc" "$TBW/$TBF" "$TB_KEY" "$K/torbrowser.asc"
@@ -89,18 +144,11 @@ TB_GOT=$(tb_tarball_version "$TBW/$TBF") \
 [ "$TB_GOT" = "$TB_VERSION" ] || { echo "ERROR: $TBF contains Tor Browser $TB_GOT, not $TB_VERSION"; exit 1; }
 
 # Firefox (local-only browser for Prestium's own pages)
-FFF=firefox-$FF_VERSION.tar.xz
-get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/SHA256SUMS ff-$FF_VERSION.SHA256SUMS
-get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/SHA256SUMS.asc ff-$FF_VERSION.SHA256SUMS.asc
-get https://archive.mozilla.org/pub/firefox/releases/$FF_VERSION/linux-x86_64/en-US/$FFF $FFF
 sigok "$C/ff-$FF_VERSION.SHA256SUMS.asc" "$C/ff-$FF_VERSION.SHA256SUMS" "$FF_KEY" "$K/mozilla.asc"
 grep -q "^$(sha "$C/$FFF")  linux-x86_64/en-US/$FFF\$" "$C/ff-$FF_VERSION.SHA256SUMS" || { echo "ERROR: Firefox not in signed SHA256SUMS"; exit 1; }
 pin FF "$C/$FFF" "$FF_SHA256"
 
 # Node.js (runtime for The Lounge)
-NF=node-$NODE_VERSION-linux-x64.tar.xz
-get https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt.asc node-$NODE_VERSION.SHASUMS256.txt.asc
-get https://nodejs.org/dist/$NODE_VERSION/$NF $NF
 # gpgv exits 0 for a good signature by an expired key too: apply the same status-line policy. 2.1
 # (security audit): the keybox holds every past releaser's key; only the current releasers'
 # primary keys (NODE_KEYS in versions.sh, from the Node.js README) may have signed
@@ -112,21 +160,7 @@ mv -f "$C/node-$NODE_VERSION.SHASUMS256.txt.tmp" "$C/node-$NODE_VERSION.SHASUMS2
 grep -q "^$(sha "$C/$NF")  $NF\$" "$C/node-$NODE_VERSION.SHASUMS256.txt" || { echo "ERROR: Node not in signed SHASUMS"; exit 1; }
 pin NODE "$C/$NF" "$NODE_SHA256"
 
-# Feather (Monero wallet; 2.1: the newest GitHub release unless versions.sh or PRESTIUM_FEATHER_VERSION pins one)
-. "$TOP/scripts/feather-latest.sh"
-if [ "$FEATHER_VERSION" = latest ]; then
-  FEATHER_VERSION=$(feather_latest) || exit 1
-  FEATHER_LATEST=1; echo "Feather: newest release is $FEATHER_VERSION"
-else
-  FEATHER_LATEST=0
-  feather_version_ok "$FEATHER_VERSION" || { echo "ERROR: bad FEATHER_VERSION '$FEATHER_VERSION'"; exit 1; }
-  feather_version_ge "$FEATHER_VERSION" "$FEATHER_MIN_VERSION" || { echo "ERROR: FEATHER_VERSION $FEATHER_VERSION is older than FEATHER_MIN_VERSION $FEATHER_MIN_VERSION"; exit 1; }
-fi
-FEF=feather-$FEATHER_VERSION-linux.zip
-# from the project's GitHub releases (tag = the bare version)
-get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF $FEF
-get https://github.com/feather-wallet/feather/releases/download/$FEATHER_VERSION/$FEF.asc $FEF.asc
-# verified and staged from a private copy (the shared cache can change)
+# Feather: verified and staged from a private copy (the shared cache can change)
 FEW=$GNUPGHOME/feather; mkdir -m 700 "$FEW"; cp "$C/$FEF" "$FEW/$FEF"; cp "$C/$FEF.asc" "$FEW/$FEF.asc"
 sigok "$FEW/$FEF.asc" "$FEW/$FEF" "$FEATHER_KEY" "$K/feather.asc"
 if [ "$FEATHER_LATEST" = 1 ]; then
@@ -146,9 +180,6 @@ FEATHER_GOT=$(feather_zip_version "$FEW/$FEF") \
 # check here: the SHA-256 pinned in thirdparty/versions.sh (I2PD_SHA256, committed to git) is the only
 # trust anchor. --repin prints the SHA-256 of whatever GitHub serves: compare it with the release page's
 # digest before committing it. Verified and staged from a private copy (the shared cache can change).
-I2PDF=i2pd_${I2PD_DEB_VERSION}_amd64.deb
-case "$I2PD_DEB_VERSION" in "$I2PD_VERSION"-*) ;; *) echo "ERROR: I2PD_DEB_VERSION $I2PD_DEB_VERSION is not a build of I2PD_VERSION $I2PD_VERSION"; exit 1;; esac
-get https://github.com/PurpleI2P/i2pd/releases/download/$I2PD_VERSION/$I2PDF $I2PDF
 I2W=$GNUPGHOME/i2pd; mkdir -m 700 "$I2W"; cp "$C/$I2PDF" "$I2W/$I2PDF"
 pin I2PD "$I2W/$I2PDF" "$I2PD_SHA256"
 # the hash covers the bytes, not what they claim to be: the package must be i2pd, that version, amd64

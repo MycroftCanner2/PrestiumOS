@@ -6,7 +6,7 @@ set -u; R=$(cd "$(dirname "$0")/.." && pwd); B=$R/build.sh; fail=0
 ok(){ echo "OK   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 awk '/^SRC_NOW=\$\(git rev-parse HEAD/{p=1} p{print} p&&/^fi$/{exit}' "$B" > "$T/prov.sh"
-awk '/^ISO=$/{p=1} p{print} p&&/^fi$/{exit}' "$B" > "$T/iso.sh"
+awk '/^ISO=$/{p=1} p{print} p && /^cat "\$OUT.sha256"$/{exit}' "$B" > "$T/iso.sh"
 [ -s "$T/prov.sh" ] && [ -s "$T/iso.sh" ] && ok "build.sh has the provenance and image blocks" || bad "build.sh blocks not found"
 mkdir -p "$T/bin"; printf '#!/bin/sh\n[ "$1 $2" = "rev-parse HEAD" ] && cat "$GITHEAD"\n' > "$T/bin/git"; chmod +x "$T/bin/git"
 run(){ # $1 tree $2 commit [env...]: the provenance block
@@ -33,6 +33,7 @@ img "$T/i" && bad "an old image (no binary stage) was named this run's" || ok "n
 mk; echo new > "$T/i/$LBN"; touch -d @0 "$T/i/$LBN"; touch "$T/i/.build/binary_iso"
 img "$T/i" && [ "$(cat "$T/i/$OUTN")" = new ] && [ "$(sed -n 1p "$T/i/.build/prestium-image")" = c1 ] \
   && ok "the binary stage's image (dated SOURCE_DATE_EPOCH) is named and recorded" || bad "fresh image: $(cat "$T/out")"
+(cd "$T/i" && sha256sum -c "$OUTN.sha256" >/dev/null) && ok "ISO sidecar matches the output" || bad "ISO sidecar mismatch"
 touch -d '2020-01-01' "$T/i/.build/binary_iso"; touch "$T/i/stamp"
 img "$T/i" && grep -q 'already done' "$T/out" && ok "a finished tree reuses its own recorded image" || bad "own image: $(cat "$T/out")"
 echo swapped > "$T/i/$OUTN"
